@@ -146,7 +146,7 @@
     const hours = Object.keys(H).sort().map(k => {
       const h = H[k];
       const pty = +h.PTY || 0;
-      return { k, tp: h.TMP != null ? +h.TMP : null, wc: pty ? PTY[pty] : SKY[+h.SKY] ?? null, pop: h.POP != null ? +h.POP : null, pr: pcp(h.PCP), rh: h.REH != null ? +h.REH : null, ws: h.WSD != null ? +h.WSD : null };
+      return { k, tp: h.TMP != null ? +h.TMP : null, wc: pty ? PTY[pty] : SKY[+h.SKY] ?? null, pop: h.POP != null ? +h.POP : null, pr: pcp(h.PCP), prLt: /미만/.test(h.PCP || ''), rh: h.REH != null ? +h.REH : null, ws: h.WSD != null ? +h.WSD : null };
     }).filter(h => h.tp != null);
 
     // 일별(단기)

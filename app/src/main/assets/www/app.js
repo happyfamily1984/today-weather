@@ -145,6 +145,8 @@
   const today = () => dayKey(kst());
   const dayLabel = (d, i) => i === 0 ? '오늘' : i === 1 ? '내일' : DOW[dowOf(d)] + '요일';
   const isNight = k => { const h = +k.slice(8, 10); return h < 6 || h >= 19; };
+  // 예상 강수량 표시(0.1㎜ 미만은 숨김, 기상청 '1㎜ 미만'은 그대로)
+  const mmText = (pr, lt) => pr == null || pr < 0.1 ? '' : lt ? '1㎜↓' : (pr >= 10 ? Math.round(pr) : Math.round(pr * 10) / 10) + '㎜';
   const popText = (pop, pr) => pop != null ? (pop > 0 ? pop + '%' : '') : (pr != null && pr >= 0.1 ? (Math.round(pr * 10) / 10) + '㎜' : '');
   const srcOf = k => SOURCES.find(s => s.k === k);
   function curDay(d) { return d && d.days && d.days.find(x => x.d === today()); }
@@ -195,19 +197,22 @@
     const d = s.d, c = d.cur, t = curDay(d) || d.days[0] || {};
     const night = isNight(nowK());
     const pop = t.popRest ?? t.pop;
+    const restHrs = d.hours.filter(x => x.k.startsWith(today()) && x.k >= nowK());
+    const restSum = restHrs.reduce((a, x) => a + (x.pr || 0), 0);
+    const restMm = restHrs.length ? (restSum >= 0.1 ? mmText(restSum, restHrs.every(x => !x.pr || x.prLt) && restSum < 1) : '') : (t.pr ? mmText(t.pr) : '');
     let h = `<section class="hero"><div><div class="big num">${r0(c.tp) ?? '–'}<sup>°</sup></div><div class="cond">${wcText(c.wc)}</div><div class="hl num">최고 ${deg(t.mx)} · 최저 ${deg(t.mn)}</div></div>${Icons.weather(c.wc, 150, night)}</section>`;
     h += `<div class="card meta num">
       <div><span>${Icons.ui.thermo}체감</span><b>${deg(c.fl)}</b></div>
       <div><span>${Icons.ui.drop}습도</span><b>${c.rh != null ? Math.round(c.rh) + '%' : '–'}</b></div>
       <div><span>${Icons.ui.wind}바람</span><b>${c.ws != null ? (+c.ws).toFixed(1) + 'm/s' : '–'}</b></div>
-      ${pop != null ? `<div><span>${Icons.ui.umb}강수확률</span><b class="rain">${pop}%</b></div>` : `<div><span>${Icons.ui.umb}강수량</span><b class="rain">${t.pr != null ? t.pr + '㎜' : '–'}</b></div>`}
+      ${pop != null ? `<div><span>${Icons.ui.umb}강수확률</span><b class="rain">${pop}%</b>${restMm ? `<small class="mmsub">예상 ${restMm}</small>` : ''}</div>` : `<div><span>${Icons.ui.umb}강수량</span><b class="rain">${t.pr != null ? mmText(t.pr) || '0㎜' : '–'}</b></div>`}
     </div>`;
     // 시간별: 지금부터 내일 자정까지 이어서
     const nk = nowK();
     const tmr = addDays(today(), 1), end = addDays(today(), 2);
     const hs = d.hours.filter(x => x.k >= nk && x.k < end + '00');
     h += `<div class="card"><div class="ch"><h3>${Icons.ui.clock}시간별 예보</h3><div class="seg"><button class="on" data-act="hday" data-v="0">오늘</button><button data-act="hday" data-v="1">내일</button></div></div>
-      <div class="hours num" id="hours">${hs.length ? hs.map(x => { const mid = x.k === tmr + '00'; return `<div class="h ${x.k === nk ? 'now' : ''} ${mid ? 'mid' : ''}" ${mid ? 'data-tmr="1"' : ''}><span>${x.k === nk ? '지금' : mid ? '내일' : +x.k.slice(8, 10) + '시'}</span>${Icons.weather(x.wc, 38, isNight(x.k))}<span class="t">${deg(x.tp)}</span><span class="p">${popText(x.pop, x.pr)}</span></div>`; }).join('')
+      <div class="hours num" id="hours">${hs.length ? hs.map(x => { const mid = x.k === tmr + '00'; return `<div class="h ${x.k === nk ? 'now' : ''} ${mid ? 'mid' : ''}" ${mid ? 'data-tmr="1"' : ''}><span>${x.k === nk ? '지금' : mid ? '내일' : +x.k.slice(8, 10) + '시'}</span>${Icons.weather(x.wc, 38, isNight(x.k))}<span class="t">${deg(x.tp)}</span><span class="p">${popText(x.pop, x.pr)}</span>${x.pop != null ? `<span class="mm">${mmText(x.pr, x.prLt)}</span>` : ''}</div>`; }).join('')
         : `<div class="empty" style="width:100%">이 출처는 시간별 예보가 없어요</div>`}</div></div>`;
     // 이번 주
     const ds = d.days.slice(0, 7);
@@ -247,7 +252,7 @@
     const t0 = kst(); const end = U.addDays(today(), ds.length - 1);
     let h = `<div class="card days"><div class="ch"><h3>주간 날씨</h3><span class="aux num">${t0.m}.${U.pad(t0.d)} ~ ${+end.slice(4, 6)}.${end.slice(6)}</span></div>`;
     h += ds.map((d, i) => `<div class="r ${i === 0 ? 'today' : ''}"><div class="dn">${dayLabel(d.d, i)}<small class="num">${+d.d.slice(4, 6)}.${+d.d.slice(6)}</small></div>${Icons.weather(d.wc, 42)}
-      <div class="pp num">${popText(d.pop, d.pr) ? Icons.ui.dropS + popText(d.pop, d.pr) : ''}</div>
+      <div class="pp num"><span>${popText(d.pop, d.pr) ? Icons.ui.dropS + popText(d.pop, d.pr) : ''}</span>${d.pop != null && mmText(d.pr) ? `<small>${mmText(d.pr)}</small>` : ''}</div>
       <div class="rng num"><span class="lo">${deg(d.mn)}</span><div class="track"><i style="left:${(d.mn - lo) / sp * 100}%;right:${100 - (d.mx - lo) / sp * 100}%"></i></div><span>${deg(d.mx)}</span></div></div>`).join('');
     h += `</div><div class="tip">${Icons.ui.info}<span>${esc(weekTip(ds))}</span></div>`;
     h += credit(st.src, s.d, s.at);
@@ -293,7 +298,7 @@
     const t = kst(); const dd = new Date(Date.UTC(+dk.slice(0, 4), +dk.slice(4, 6) - 1, +dk.slice(6)));
     let h = `<div class="card"><div class="ch"><h3>${di ? '내일' : '오늘'} (${DOW[dowOf(dk)]}) 예보 비교</h3><span class="aux num">${dd.getUTCMonth() + 1}.${U.pad(dd.getUTCDate())}</span></div>
       <table class="num"><tr><th>출처</th><th></th>${di ? '' : '<th>현재</th>'}<th>최고</th><th>최저</th><th>강수</th></tr>`;
-    h += rows.map(r => r.d ? `<tr><td class="src"><span><i style="background:var(--${r.s.k})"></i>${r.s.n}</span></td><td class="ic">${Icons.weather(r.d.wc, 28)}</td>${di ? '' : `<td>${deg(r.cur.tp)}</td>`}<td>${deg(r.d.mx)}</td><td class="lo">${deg(r.d.mn)}</td><td class="rain">${r.d.pop != null ? r.d.pop + '%' : (r.d.pr != null ? r.d.pr + '㎜' : '–')}</td></tr>`
+    h += rows.map(r => r.d ? `<tr><td class="src"><span><i style="background:var(--${r.s.k})"></i>${r.s.n}</span></td><td class="ic">${Icons.weather(r.d.wc, 28)}</td>${di ? '' : `<td>${deg(r.cur.tp)}</td>`}<td>${deg(r.d.mx)}</td><td class="lo">${deg(r.d.mn)}</td><td class="rain">${r.d.pop != null ? r.d.pop + '%' + (mmText(r.d.pr) ? `<small class="tmm">${mmText(r.d.pr)}</small>` : '') : (r.d.pr != null ? (mmText(r.d.pr) || '0㎜') : '–')}</td></tr>`
       : `<tr class="err"><td class="src"><span><i style="background:var(--${r.s.k})"></i>${r.s.n}</span></td><td colspan="${di ? 4 : 5}" style="text-align:right">${r.err || '자료 없음'}</td></tr>`).join('');
     if (good.length > 1) {
       const ap = avg(r => r.d.pop);
@@ -317,9 +322,9 @@
       const rs = ok.map(({ s, x }) => {
         const hs = x.d.hours.filter(z => z.k.startsWith(dk) && +z.k.slice(8) >= startH);
         const wet = hs.filter(z => (z.pop != null ? z.pop >= 50 : (z.pr || 0) >= 0.5));
-        return `<tr><td class="src"><span><i style="background:var(--${s.k})"></i>${s.n}</span></td><td style="text-align:left;font-weight:600">${wet.length ? `${+wet[0].k.slice(8)}시~${+wet[wet.length - 1].k.slice(8)}시 비 가능` : '비 소식 없음'}</td></tr>`;
+        return `<tr><td class="src"><span><i style="background:var(--${s.k})"></i>${s.n}</span></td><td style="text-align:left;font-weight:600">${wet.length ? `${+wet[0].k.slice(8)}시~${+wet[wet.length - 1].k.slice(8)}시 비 가능${mmText(hs.reduce((a, z) => a + (z.pr || 0), 0)) ? ' · 약 ' + mmText(hs.reduce((a, z) => a + (z.pr || 0), 0)) : ''}` : '비 소식 없음'}</td></tr>`;
       }).join('');
-      h += `<div class="card"><div class="ch"><h3>강수 예상 시간</h3><span class="aux">50% 이상 / 0.5㎜ 이상</span></div><table>${rs}</table></div>`;
+      h += `<div class="card"><div class="ch"><h3>강수 예상 시간·양</h3><span class="aux">50% 이상 / 0.5㎜ 이상</span></div><table>${rs}</table></div>`;
     }
     h += `<div class="foot light">각 출처의 예보를 그대로 나란히 보여줍니다</div>`;
     return h;
