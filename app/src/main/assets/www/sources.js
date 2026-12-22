@@ -3,14 +3,6 @@
 (function () {
   const { kst, dayKey, hourKey, addDays, pad, getJson, feels, dist } = U;
 
-  const SOURCES = [
-    { k: 'kma', n: '기상청', full: '대한민국 기상청 단기·중기예보', credit: '기상청 · 공공데이터포털' },
-    { k: 'metno', n: '노르웨이 MET', full: '노르웨이 기상청 MET Norway', credit: 'MET Norway (yr.no) · CC BY 4.0' },
-    { k: 'ecmwf', n: '유럽 ECMWF', full: '유럽중기예보센터 ECMWF IFS', credit: 'ECMWF IFS · Open-Meteo.com (CC BY 4.0)' },
-    { k: 'gfs', n: '미국 GFS', full: '미국 해양대기청 NOAA GFS', credit: 'NOAA GFS · Open-Meteo.com (CC BY 4.0)' },
-    { k: 'jma', n: '일본 JMA', full: '일본 기상청 JMA 모델', credit: 'JMA GSM · Open-Meteo.com (CC BY 4.0)' }
-  ];
-
   // ---------- 기상청 ----------
   function toGrid(lat, lon) {
     const RE = 6371.00877, GRID = 5.0, SLAT1 = 30.0, SLAT2 = 60.0, OLON = 126.0, OLAT = 38.0, XO = 43, YO = 136;
@@ -108,6 +100,7 @@
     const { nx, ny } = toGrid(loc.lat, loc.lon);
     const today = dayKey(now);
     const vb = vilBase(now);
+    let usedBase = vb;
     const jobs = [];
     jobs.push(kmaGet('VilageFcstInfoService_2.0/getVilageFcst', { numOfRows: 1500, base_date: vb.date, base_time: vb.time, nx, ny }));
     const early = vb.date === today && vb.time !== '0200';
@@ -123,6 +116,7 @@
     if (!vil) { // 직전 발표로 재시도
       const prev = kst(Date.UTC(+vb.date.slice(0, 4), +vb.date.slice(4, 6) - 1, +vb.date.slice(6, 8), +vb.time.slice(0, 2) - 9 - 3, 30));
       const pb = vilBase(prev);
+      usedBase = pb;
       vil = await kmaGet('VilageFcstInfoService_2.0/getVilageFcst', { numOfRows: 1500, base_date: pb.date, base_time: pb.time, nx, ny });
     }
     if (!vil) throw new Error('기상청 예보 자료가 아직 없어요');
@@ -192,7 +186,7 @@
       tdy.popRest = curHr.length ? Math.max(...curHr.map(h => h.pop ?? 0)) : tdy.pop;
       if (cur.tp != null) { tdy.mx = Math.max(tdy.mx, cur.tp); tdy.mn = Math.min(tdy.mn, cur.tp); }
     }
-    return { cur, hours, days, issued: `${vb.date.slice(4, 6)}.${vb.date.slice(6)} ${vb.time.slice(0, 2)}시 발표`, grid: { nx, ny } };
+    return { cur, hours, days, base: usedBase, grid: { nx, ny } };
   }
 
   async function midFetch(reg) {
@@ -226,108 +220,6 @@
     return null;
   }
 
-  // ---------- 노르웨이 MET ----------
-  const MET_SYM = { clearsky: 0, fair: 1, partlycloudy: 2, cloudy: 3, fog: 45, lightrain: 61, rain: 63, heavyrain: 65, lightrainshowers: 80, rainshowers: 81, heavyrainshowers: 82, lightsleet: 66, sleet: 66, heavysleet: 67, lightsleetshowers: 66, sleetshowers: 66, heavysleetshowers: 67, lightsnow: 71, snow: 73, heavysnow: 75, lightsnowshowers: 85, snowshowers: 85, heavysnowshowers: 86 };
-  function metCode(sym) {
-    if (!sym) return null;
-    const s = sym.split('_')[0];
-    if (/thunder/.test(s)) return 95;
-    return MET_SYM[s] ?? 3;
-  }
-  async function metFetch(loc) {
-    const url = `https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${loc.lat.toFixed(4)}&lon=${loc.lon.toFixed(4)}`;
-    const j = await getJson(url, { 'User-Agent': 'TodayWeatherKR/1.0 github.com/happyfamily1984/today-weather' }, 2);
-    const ts = j.properties.timeseries;
-    const hours = [], byDay = {};
-    for (const e of ts) {
-      const t = kst(Date.parse(e.time));
-      const k = hourKey(t), d = dayKey(t);
-      const inst = e.data.instant.details;
-      const n1 = e.data.next_1_hours, n6 = e.data.next_6_hours;
-      const wc = metCode((n1 || n6 || {}).summary && (n1 || n6).summary.symbol_code);
-      const pr = n1 ? n1.details.precipitation_amount ?? 0 : null;
-      if (n1) hours.push({ k, tp: inst.air_temperature, wc, pop: null, pr, rh: inst.relative_humidity, ws: inst.wind_speed });
-      const b = byDay[d] = byDay[d] || { tps: [], codes: [], pr: 0, prHours: new Set() };
-      b.tps.push(inst.air_temperature);
-      if (t.h >= 6 && t.h <= 20 && wc != null) b.codes.push(wc);
-      // 강수 합계: 1시간 자료가 있으면 1시간, 아니면 6시간 자료로
-      if (n1) { b.pr += n1.details.precipitation_amount || 0; b.prHours.add(t.h); }
-      else if (n6 && !b.prHours.has(t.h)) { b.pr += n6.details.precipitation_amount || 0; for (let i = 0; i < 6; i++) b.prHours.add(t.h + i); }
-    }
-    const today = dayKey(kst());
-    const days = [];
-    for (let i = 0; i < 7; i++) {
-      const d = addDays(today, i), b = byDay[d];
-      if (!b || !b.tps.length) continue;
-      const wet = b.codes.filter(c => c >= 51);
-      days.push({ d, wc: wet.length ? mode(wet) : mode(b.codes.length ? b.codes : [3]), mx: Math.max(...b.tps), mn: Math.min(...b.tps), pop: null, pr: round1(b.pr) });
-    }
-    const f = ts[0].data.instant.details;
-    const c0 = hours[0] || {};
-    const cur = { tp: f.air_temperature, rh: f.relative_humidity, ws: f.wind_speed, wc: c0.wc, pop: null, pr: c0.pr };
-    cur.fl = feels(cur.tp, cur.ws, cur.rh);
-    const upd = kst(Date.parse(j.properties.meta.updated_at));
-    return { cur, hours, days, issued: `${pad(upd.m)}.${pad(upd.d)} ${pad(upd.h)}:${pad(upd.mi)} 갱신` };
-  }
-
-  // ---------- Open-Meteo (ECMWF · GFS · JMA) ----------
-  const OM_MODELS = { ecmwf: 'ecmwf_ifs025', gfs: 'gfs_seamless', jma: 'jma_seamless' };
-  const omCache = {};
-  function omFetchAll(loc) {
-    const key = loc.lat.toFixed(3) + ',' + loc.lon.toFixed(3);
-    const c = omCache[key];
-    if (c && Date.now() - c.t < 60e3) return c.p;
-    const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + loc.lat.toFixed(4) + '&longitude=' + loc.lon.toFixed(4) +
-      '&timezone=Asia%2FSeoul&wind_speed_unit=ms&forecast_days=8&models=' + Object.values(OM_MODELS).join(',') +
-      '&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,precipitation_probability,precipitation,wind_speed_10m' +
-      '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum';
-    const p = getJson(url, {}, 2);
-    omCache[key] = { t: Date.now(), p };
-    p.catch(() => delete omCache[key]);
-    return p;
-  }
-  async function omFetch(src, loc) {
-    const j = await omFetchAll(loc);
-    const m = OM_MODELS[src];
-    const H = j.hourly, D = j.daily;
-    const g = (o, f) => o[f + '_' + m] || o[f] || [];
-    const hk = s => s.slice(0, 4) + s.slice(5, 7) + s.slice(8, 10) + s.slice(11, 13);
-    const tps = g(H, 'temperature_2m');
-    const hours = [];
-    H.time.forEach((t, i) => {
-      if (tps[i] == null) return;
-      hours.push({ k: hk(t), tp: tps[i], wc: g(H, 'weather_code')[i], pop: g(H, 'precipitation_probability')[i] ?? null, pr: g(H, 'precipitation')[i] ?? null, rh: g(H, 'relative_humidity_2m')[i], ws: g(H, 'wind_speed_10m')[i], fl: g(H, 'apparent_temperature')[i] });
-    });
-    if (!hours.length) throw new Error('이 지역 예보가 없어요');
-    const today = dayKey(kst());
-    const days = [];
-    D.time.forEach((t, i) => {
-      const d = t.replace(/-/g, '');
-      if (d < today || days.length >= 7) return;
-      const mx = g(D, 'temperature_2m_max')[i];
-      if (mx == null) return;
-      days.push({ d, wc: g(D, 'weather_code')[i], mx, mn: g(D, 'temperature_2m_min')[i], pop: g(D, 'precipitation_probability_max')[i] ?? null, pr: g(D, 'precipitation_sum')[i] ?? null });
-    });
-    const nowK = hourKey(kst());
-    const ch = hours.find(h => h.k === nowK) || hours[0];
-    const cur = { tp: ch.tp, rh: ch.rh, ws: ch.ws, wc: ch.wc, pop: ch.pop, pr: ch.pr, fl: ch.fl ?? feels(ch.tp, ch.ws, ch.rh) };
-    return { cur, hours, days, issued: '모델 예보' };
-  }
-
-  // 저장 지역 목록용 현재 기온(한 번에)
-  async function quickTemps(locs) {
-    if (!locs.length) return [];
-    const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + locs.map(l => l.lat.toFixed(3)).join(',') + '&longitude=' + locs.map(l => l.lon.toFixed(3)).join(',') + '&current=temperature_2m,weather_code&timezone=Asia%2FSeoul';
-    const j = await getJson(url, {}, 1);
-    const arr = Array.isArray(j) ? j : [j];
-    return arr.map(x => ({ tp: x.current.temperature_2m, wc: x.current.weather_code }));
-  }
-
-  async function geocodeFallback(q) {
-    const j = await getJson('https://geocoding-api.open-meteo.com/v1/search?count=10&language=ko&countryCode=KR&name=' + encodeURIComponent(q), {}, 1);
-    return (j.results || []).map(r => ({ name: [r.admin1, r.admin2, r.admin3, r.name].filter((v, i, a) => v && a.indexOf(v) === i).join(' '), lat: r.latitude, lon: r.longitude }));
-  }
-
   function mode(arr) {
     const c = {}; let best = arr[0], bc = 0;
     for (const v of arr) { c[v] = (c[v] || 0) + 1; if (c[v] > bc) { bc = c[v]; best = v; } }
@@ -335,11 +227,90 @@
   }
   const round1 = v => Math.round(v * 10) / 10;
 
-  function fetchSource(src, loc) {
-    if (src === 'kma') return kmaFetch(loc);
-    if (src === 'metno') return metFetch(loc);
-    return omFetch(src, loc);
+  // ---------- 어제 같은 시각 기온(초단기실황, 최근 24시간만 제공 → 실패하면 생략) ----------
+  async function yesterdayTemp(loc) {
+    const { nx, ny } = toGrid(loc.lat, loc.lon);
+    const t = kst(Date.now() - 23 * 3600e3 - 20 * 60e3);
+    try {
+      const r = await kmaGet('VilageFcstInfoService_2.0/getUltraSrtNcst', { numOfRows: 20, base_date: dayKey(t), base_time: pad(t.h) + '00', nx, ny });
+      const o = (r || []).find(i => i.category === 'T1H');
+      return o ? +o.obsrValue : null;
+    } catch (e) { return null; }
   }
 
-  window.Sources = { SOURCES, fetchSource, toGrid, quickTemps, geocodeFallback };
+  // ---------- 미세먼지(에어코리아) ----------
+  const AIR = 'https://apis.data.go.kr/B552584/';
+  async function airGet(path, params) {
+    const key = window.NativeApi ? window.NativeApi.kmaKey() : (window.__KMA_KEY || '');
+    const q = Object.entries(Object.assign({ serviceKey: key, returnType: 'json', pageNo: 1 }, params)).map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&');
+    let body;
+    try { body = await U.httpGet(AIR + path + '?' + q); } catch (e) { throw new Error('에어코리아 서버 응답이 없어요'); }
+    if (/SERVICE_KEY_IS_NOT_REGISTERED|등록되지 않은/.test(body)) throw new Error('미세먼지 서비스 이용 신청이 필요해요');
+    const j = JSON.parse(body);
+    const items = j.response && j.response.body && j.response.body.items;
+    if (!items) throw new Error('미세먼지 자료가 없어요');
+    return items;
+  }
+  async function stations() {
+    const c = U.store.get('airStations', null);
+    if (c && Date.now() - c.at < 7 * 864e5 && c.list.length) return c.list;
+    const items = await airGet('MsrstnInfoInqireSvc/getMsrstnList', { numOfRows: 1000 });
+    const list = items.map(i => ({ n: i.stationName, lat: +i.dmX, lon: +i.dmY })).filter(x => x.lat && x.lon);
+    U.store.set('airStations', { at: Date.now(), list });
+    return list;
+  }
+  const pm10Grade = v => v == null ? null : v <= 30 ? 1 : v <= 80 ? 2 : v <= 150 ? 3 : 4;
+  const pm25Grade = v => v == null ? null : v <= 15 ? 1 : v <= 35 ? 2 : v <= 75 ? 3 : 4;
+  async function airFetch(loc) {
+    const list = await stations();
+    let best = null, bd = 1e9;
+    for (const s of list) { const d = dist(loc.lat, loc.lon, s.lat, s.lon); if (d < bd) { bd = d; best = s; } }
+    if (!best) throw new Error('가까운 측정소가 없어요');
+    const items = await airGet('ArpltnInforInqireSvc/getMsrstnAcctoRltmMesureDnsty', { numOfRows: 1, stationName: best.n, dataTerm: 'DAILY', ver: '1.3' });
+    const it = items[0] || {};
+    const n = v => (v == null || v === '-' || v === '') ? null : +v;
+    const pm10 = n(it.pm10Value), pm25 = n(it.pm25Value);
+    return { station: best.n, pm10, pm25, g10: pm10Grade(pm10), g25: pm25Grade(pm25), time: it.dataTime || '' };
+  }
+
+  // ---------- 일출·일몰(NOAA 계산식, 인터넷 불필요) ----------
+  function sunTimes(lat, lon, ms = Date.now()) {
+    const t = kst(ms);
+    const N = Math.floor((Date.UTC(t.y, t.m - 1, t.d) - Date.UTC(t.y, 0, 0)) / 864e5);
+    const rad = Math.PI / 180;
+    const calc = rise => {
+      const lngHour = lon / 15;
+      const tt = N + ((rise ? 6 : 18) - lngHour) / 24;
+      const M = 0.9856 * tt - 3.289;
+      let L = M + 1.916 * Math.sin(M * rad) + 0.020 * Math.sin(2 * M * rad) + 282.634; L = (L + 360) % 360;
+      let RA = Math.atan(0.91764 * Math.tan(L * rad)) / rad; RA = (RA + 360) % 360;
+      RA = (RA + (Math.floor(L / 90) * 90 - Math.floor(RA / 90) * 90)) / 15;
+      const sinDec = 0.39782 * Math.sin(L * rad), cosDec = Math.cos(Math.asin(sinDec));
+      const cosH = (Math.cos(90.833 * rad) - sinDec * Math.sin(lat * rad)) / (cosDec * Math.cos(lat * rad));
+      if (cosH > 1 || cosH < -1) return null;
+      let H = rise ? 360 - Math.acos(cosH) / rad : Math.acos(cosH) / rad; H /= 15;
+      const T = H + RA - 0.06571 * tt - 6.622;
+      let UT = (T - lngHour + 24) % 24;
+      const local = (UT + 9) % 24;
+      return local;
+    };
+    const f = h => h == null ? null : { h: Math.floor(h), m: Math.floor((h % 1) * 60) };
+    const r = f(calc(true)), s = f(calc(false));
+    return { rise: r, set: s };
+  }
+
+  async function quickTemps(locs) {
+    // 저장 지역 목록용: 기상청 초단기실황 기온
+    return Promise.all(locs.map(async l => {
+      const { nx, ny } = toGrid(l.lat, l.lon);
+      const ob = kst(Date.now() - 40 * 60e3);
+      try {
+        const r = await kmaGet('VilageFcstInfoService_2.0/getUltraSrtNcst', { numOfRows: 20, base_date: dayKey(ob), base_time: pad(ob.h) + '00', nx, ny });
+        const o = {}; (r || []).forEach(i => o[i.category] = i.obsrValue);
+        return o.T1H != null ? { tp: +o.T1H, wc: +o.PTY ? PTY[+o.PTY] : null } : null;
+      } catch (e) { return null; }
+    }));
+  }
+
+  window.Sources = { fetchKma: kmaFetch, yesterdayTemp, airFetch, sunTimes, toGrid, quickTemps };
 })();

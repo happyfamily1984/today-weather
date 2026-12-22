@@ -25,7 +25,15 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.window.OnBackInvokedDispatcher;
+
+import com.google.android.gms.ads.AdListener;
+import com.google.android.gms.ads.AdRequest;
+import com.google.android.gms.ads.AdSize;
+import com.google.android.gms.ads.AdView;
+import com.google.android.gms.ads.LoadAdError;
+import com.google.android.gms.ads.MobileAds;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -41,13 +49,18 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
-    private static final int REQ_LOC = 41;
+    private static final int REQ_LOC = 41, REQ_NOTIF = 42;
+    private static final int TAB_DP = 64; // www/style.css --tab-h 와 같아야 함
     private WebView web;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService pool = Executors.newFixedThreadPool(6);
     private String pendingLocId = null;
     private boolean pageReady = false;
     private int insetTop = 0, insetBottom = 0;
+    private String pendingNotifId = null;
+    private FrameLayout adBand;
+    private AdView adView;
+    private Billing billing;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -59,7 +72,7 @@ public class MainActivity extends Activity {
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
 
         web = new WebView(this);
-        web.setBackgroundColor(Color.parseColor("#2F86EE"));
+        web.setBackgroundColor(Color.parseColor("#0A1A36"));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -93,16 +106,80 @@ public class MainActivity extends Activity {
                 insetBottom = Math.round(insets.getSystemWindowInsetBottom() / d);
             }
             pushInsets();
+            placeAd();
             return insets;
         });
-        setContentView(web);
+        FrameLayout root = new FrameLayout(this);
+        root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        // 광고 띠: 탭 바 바로 위, 불투명. 웹 화면은 같은 높이(50dp)만큼 자리를 비워 둔다
+        adBand = new FrameLayout(this);
+        adBand.setBackgroundColor(Color.parseColor("#0A1426"));
+        adBand.setVisibility(View.GONE);
+        root.addView(adBand, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(50), android.view.Gravity.BOTTOM));
+        setContentView(root);
         web.loadUrl("file:///android_asset/www/index.html");
+
+        AlertScheduler.channel(this);
+        billing = new Billing(this, new Billing.Listener() {
+            @Override public void onProChanged(boolean pro, String why) {
+                js("window.App&&App.onPro(" + pro + "," + JSONObject.quote(why) + ")");
+                updateAds();
+            }
+            @Override public void onError(String msg) { js("window.App&&App.onPurchaseError(" + JSONObject.quote(msg) + ")"); }
+        });
+        updateAds();
 
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::sendBack);
         }
     }
+
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    private void placeAd() {
+        if (adBand == null) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) adBand.getLayoutParams();
+        lp.bottomMargin = dp(TAB_DP + insetBottom);
+        adBand.setLayoutParams(lp);
+    }
+
+    /** 무료일 때만 320x50 배너. 못 불러오면 띠를 숨기고 웹에도 알림. PRO는 띠 자체가 없음 */
+    private void updateAds() {
+        main.post(() -> {
+            if (Pro.is(this)) {
+                if (adView != null) { adBand.removeAllViews(); adView.destroy(); adView = null; }
+                adBand.setVisibility(View.GONE);
+                js("window.App&&App.setAd(false)");
+                return;
+            }
+            if (adView != null) return;
+            MobileAds.initialize(this, st -> {});
+            adView = new AdView(this);
+            adView.setAdUnitId(BuildConfig.ADMOB_BANNER);
+            adView.setAdSize(AdSize.BANNER);
+            adView.setAdListener(new AdListener() {
+                @Override public void onAdLoaded() {
+                    if (Pro.is(MainActivity.this)) return;
+                    adBand.setVisibility(View.VISIBLE);
+                    js("window.App&&App.setAd(true)");
+                }
+                @Override public void onAdFailedToLoad(LoadAdError e) {
+                    adBand.setVisibility(View.GONE);
+                    js("window.App&&App.setAd(false)");
+                }
+            });
+            adBand.addView(adView, new FrameLayout.LayoutParams(dp(320), dp(50), android.view.Gravity.CENTER));
+            placeAd();
+            adView.loadAd(new AdRequest.Builder().build());
+        });
+    }
+
+    @Override
+    protected void onPause() { if (adView != null) adView.pause(); super.onPause(); }
+
+    @Override
+    protected void onResume() { super.onResume(); if (adView != null) adView.resume(); }
 
     private void pushInsets() {
         if (!pageReady) return;
@@ -131,6 +208,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         pool.shutdownNow();
+        if (adView != null) adView.destroy();
+        if (billing != null) billing.end();
         if (web != null) web.destroy();
         super.onDestroy();
     }
@@ -144,6 +223,11 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
+        if (code == REQ_NOTIF && pendingNotifId != null) {
+            String id = pendingNotifId; pendingNotifId = null;
+            callback(id, results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED, null);
+            return;
+        }
         if (code == REQ_LOC && pendingLocId != null) {
             String id = pendingLocId;
             pendingLocId = null;
@@ -327,6 +411,44 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openUrl(String url) {
             main.post(() -> { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {} });
+        }
+
+        @JavascriptInterface
+        public boolean isPro() { return Pro.is(MainActivity.this); }
+
+        @JavascriptInterface
+        public void buyPro() { main.post(() -> billing.buy()); }
+
+        @JavascriptInterface
+        public void restorePurchases() { main.post(() -> billing.restore()); }
+
+        @JavascriptInterface
+        public void setRegions(String json) {
+            AlertScheduler.saveRegions(getApplicationContext(), json);
+            WidgetUpdater.saveRegions(getApplicationContext(), json);
+        }
+
+        @JavascriptInterface
+        public void setAlertConfig(String json) { AlertScheduler.saveConfig(getApplicationContext(), json); }
+
+        @JavascriptInterface
+        public void requestNotifications(String id) {
+            main.post(() -> {
+                if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) { callback(id, true, null); return; }
+                pendingNotifId = id;
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+            });
+        }
+
+        @JavascriptInterface
+        public void sendMail(String to, String subject) {
+            main.post(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + to));
+                    i.putExtra(Intent.EXTRA_SUBJECT, subject);
+                    startActivity(i);
+                } catch (Exception e) { js("window.App&&App.onPurchaseError(" + JSONObject.quote("메일 앱이 없어요. " + to + " 로 보내 주세요.") + ")"); }
+            });
         }
 
         @JavascriptInterface

@@ -106,3 +106,51 @@
     }
   };
 })();
+
+// 리뉴얼 시안의 선 아이콘(지역 카드·주간·탭 바)
+(function () {
+  const sw = (c, inner, s = 22) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+  const SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>';
+  const MOON = '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>';
+  const CLOUD = '<path d="M17.5 19a4.5 4.5 0 1 0-1.41-8.78 6 6 0 1 0-11.7 1.62A4 4 0 0 0 6.5 19z"/>';
+  const PARTLY = '<path d="M12 2v2M4.93 4.93l1.41 1.41M20 12h2M19.07 4.93l-1.41 1.41M15.95 12.65A4 4 0 0 0 8.2 9.1"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6z"/>';
+  const RAIN = '<path d="M20 16.2A5 5 0 0 0 18 7h-1.26a8 8 0 1 0-11.62 9"/><path d="M8 19v2M12 18v3M16 19v2"/>';
+  const SNOW = '<path d="M12 2v20M4 6l16 12M20 6L4 18M12 2l-2 3M12 2l2 3M12 22l-2-3M12 22l2-3"/>';
+  const STORM = '<path d="M19 16.9A5 5 0 0 0 18 7h-1.26a8 8 0 1 0-11.62 9"/><path d="m13 11-4 6h6l-4 6"/>';
+  const FOG = '<path d="M4 8h16M2 12h20M5 16h14M8 20h8"/>';
+  const PAL = { clear: ['#f0c66d', 'rgba(240,198,109,.18)'], night: ['#c9d6ff', 'rgba(160,180,255,.15)'], partly: ['#f0c66d', 'rgba(240,198,109,.14)'], cloud: ['#5db9ff', 'rgba(93,185,255,.16)'], rain: ['#4da3ff', 'rgba(77,163,255,.18)'], drizzle: ['#4da3ff', 'rgba(77,163,255,.16)'], snow: ['#6fd3ff', 'rgba(111,211,255,.15)'], sleet: ['#6fd3ff', 'rgba(111,211,255,.15)'], storm: ['#ffb020', 'rgba(255,176,32,.16)'], fog: ['#9db2d4', 'rgba(157,178,212,.14)'] };
+  function kind2(code, night) {
+    if (code === 45 || code === 48) return 'fog';
+    const k = Icons.kind(code);
+    if (k === 'clear' && night) return 'night';
+    return k;
+  }
+  Icons.line = function (code, size = 22, night = false) {
+    const k = kind2(code, night);
+    const [c, bg] = PAL[k] || PAL.cloud;
+    const inner = { clear: SUN, night: MOON, partly: PARTLY, cloud: CLOUD, rain: RAIN, drizzle: RAIN, snow: SNOW, sleet: SNOW, storm: STORM, fog: FOG }[k] || CLOUD;
+    return { svg: sw(c, inner, size), bg, color: c };
+  };
+  Icons.tab = {
+    cmp: sw('currentColor', SUN, 21),
+    bell: sw('currentColor', '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>', 21),
+    gear: sw('currentColor', '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>', 21)
+  };
+  Icons.r = {
+    shirt: sw('#ff9d5c', '<path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/>', 20),
+    umb: sw('#4da3ff', '<path d="M23 12a11.05 11.05 0 0 0-22 0zm-5 7a3 3 0 0 1-6 0v-7"/>', 20),
+    check: sw('#f0c66d', '<path d="M20 6 9 17l-5-5"/>', 17).replace('stroke-width="2"', 'stroke-width="3"'),
+    rainBell: sw('#4da3ff', '<path d="M20 16.2A5 5 0 0 0 18 7h-1.26a8 8 0 1 0-11.62 9"/><path d="M8 19v2M12 18v2M16 19v2"/>', 20),
+    clock: sw('#f0c66d', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', 20),
+    thermo: sw('#6fd3ff', '<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0z"/>', 20),
+    pin: sw('currentColor', '<path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>', 16),
+    nav: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.5 2.5 2.8 10.3c-.9.4-.8 1.6.1 1.9l7.1 2 2 7.1c.3.9 1.5 1 1.9.1z"/></svg>',
+    back: sw('currentColor', '<path d="m15 18-6-6 6-6"/>', 22),
+    chev: '<span class="chev" aria-hidden="true">›</span>',
+    search: sw('currentColor', '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>', 20),
+    target: sw('currentColor', '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>', 20),
+    trash: sw('#ff7a7a', '<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/>', 18),
+    refresh: sw('currentColor', '<path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"/><path d="M20.5 3.5v5h-5"/>', 20),
+    x: sw('currentColor', '<path d="M6 6l12 12M18 6 6 18"/>', 18)
+  };
+})();

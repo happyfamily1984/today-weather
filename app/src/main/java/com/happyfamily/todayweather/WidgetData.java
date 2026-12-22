@@ -21,9 +21,6 @@ final class WidgetData {
     private WidgetData() {}
 
     static final TimeZone KST = TimeZone.getTimeZone("Asia/Seoul");
-    static final String[] SRC_KEYS = {"kma", "metno", "ecmwf", "gfs", "jma"};
-    static final String[] SRC_NAMES = {"기상청", "노르웨이", "유럽", "미국", "일본"};
-    static final int[] SRC_COLORS = {0xFF1E6FE6, 0xFFE2324A, 0xFF18A36C, 0xFF7A4DE0, 0xFFF08A12};
 
     static final class Hour { String k; double tp; Integer wc; Integer pop; Double pr; Double rh; Double ws; Double fl; }
     static final class Day { String d; Integer wc; double mx, mn; Integer pop; Double pr; }
@@ -156,7 +153,10 @@ final class WidgetData {
         return best;
     }
 
-    static Fc kmaFetch(double lat, double lon) throws Exception {
+    static Fc kmaFetch(double lat, double lon) throws Exception { return kmaFetch(lat, lon, true); }
+
+    /** full=false 면 오늘 0200 발표·중기예보를 건너뛴 가벼운 조회(알림·비교 지역용) */
+    static Fc kmaFetch(double lat, double lon, boolean full) throws Exception {
         long now = System.currentTimeMillis();
         int[] g = toGrid(lat, lon);
         String grid = "&nx=" + g[0] + "&ny=" + g[1];
@@ -169,7 +169,7 @@ final class WidgetData {
         }
         if (vil == null) throw new Exception("no data");
         JSONArray vil02 = null;
-        if (vb[0].equals(today) && !vb[1].equals("0200")) {
+        if (full && vb[0].equals(today) && !vb[1].equals("0200")) {
             try { vil02 = kma("VilageFcstInfoService_2.0/getVilageFcst", "numOfRows=400&base_date=" + today + "&base_time=0200" + grid); } catch (Exception ignored) {}
         }
         JSONArray ncst = null;
@@ -211,7 +211,7 @@ final class WidgetData {
             fc.hours.add(x);
         }
         Map<String, JSONObject> mid = null;
-        try { mid = midFetch(lat, lon); } catch (Exception ignored) {}
+        if (full) try { mid = midFetch(lat, lon); } catch (Exception ignored) {}
         for (int i = 0; i < 7; i++) {
             String d = addDays(today, i);
             List<Hour> hs = new ArrayList<>();
@@ -303,135 +303,27 @@ final class WidgetData {
         return null;
     }
 
-    // ---------- MET Norway ----------
-    static Integer metCode(String sym) {
-        if (sym == null) return null;
-        String s = sym.split("_")[0];
-        if (s.contains("thunder")) return 95;
-        switch (s) {
-            case "clearsky": return 0; case "fair": return 1; case "partlycloudy": return 2; case "cloudy": return 3; case "fog": return 45;
-            case "lightrain": return 61; case "rain": return 63; case "heavyrain": return 65;
-            case "lightrainshowers": return 80; case "rainshowers": return 81; case "heavyrainshowers": return 82;
-            case "lightsnow": return 71; case "snow": return 73; case "heavysnow": return 75;
-            case "lightsnowshowers": case "snowshowers": return 85; case "heavysnowshowers": return 86;
-            default: return s.contains("sleet") ? 66 : 3;
-        }
-    }
-
-    static Fc metFetch(double lat, double lon) throws Exception {
-        Map<String, String> hd = new HashMap<>();
-        hd.put("User-Agent", "TodayWeatherKR/1.0 github.com/happyfamily1984/today-weather");
-        JSONObject j = Http.obj(String.format(Locale.US, "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=%.4f&lon=%.4f", lat, lon), hd, 2);
-        JSONArray ts = j.getJSONObject("properties").getJSONArray("timeseries");
-        SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US); iso.setTimeZone(TimeZone.getTimeZone("UTC"));
-        Fc fc = new Fc();
-        Map<String, double[]> mm = new TreeMap<>(); Map<String, Double> pr = new HashMap<>(); Map<String, List<Integer>> cs = new HashMap<>();
-        for (int i = 0; i < ts.length(); i++) {
-            JSONObject e = ts.getJSONObject(i);
-            long ms = iso.parse(e.getString("time")).getTime();
-            String k = hourKey(ms), d = dayKey(ms);
-            JSONObject data = e.getJSONObject("data"), inst = data.getJSONObject("instant").getJSONObject("details");
-            JSONObject n1 = data.optJSONObject("next_1_hours"), n6 = data.optJSONObject("next_6_hours");
-            JSONObject n = n1 != null ? n1 : n6;
-            Integer wc = n != null ? metCode(n.getJSONObject("summary").optString("symbol_code")) : null;
-            double tp = inst.getDouble("air_temperature");
-            if (n1 != null) {
-                Hour h = new Hour(); h.k = k; h.tp = tp; h.wc = wc; h.pr = n1.getJSONObject("details").optDouble("precipitation_amount", 0);
-                h.rh = inst.optDouble("relative_humidity"); h.ws = inst.optDouble("wind_speed"); fc.hours.add(h);
-            }
-            double[] v = mm.get(d); if (v == null) { v = new double[]{-99, 99}; mm.put(d, v); }
-            v[0] = Math.max(v[0], tp); v[1] = Math.min(v[1], tp);
-            double add = n1 != null ? n1.getJSONObject("details").optDouble("precipitation_amount", 0) : 0;
-            pr.put(d, (pr.containsKey(d) ? pr.get(d) : 0) + add);
-            int hr = Integer.parseInt(k.substring(8));
-            if (hr >= 6 && hr <= 20 && wc != null) { List<Integer> l = cs.get(d); if (l == null) { l = new ArrayList<>(); cs.put(d, l); } l.add(wc); }
-        }
-        for (Map.Entry<String, double[]> e : mm.entrySet()) {
-            Day day = new Day(); day.d = e.getKey(); day.mx = e.getValue()[0]; day.mn = e.getValue()[1];
-            day.pr = Math.round(pr.get(day.d) * 10) / 10.0;
-            List<Integer> l = cs.get(day.d); List<Integer> wet = new ArrayList<>();
-            if (l != null) for (Integer c : l) if (c >= 51) wet.add(c);
-            day.wc = !wet.isEmpty() ? mode(wet) : (l != null ? mode(l) : Integer.valueOf(3));
-            fc.days.add(day);
-        }
-        if (fc.hours.isEmpty()) throw new Exception("no hours");
-        Hour c = fc.hours.get(0); Hour cur = new Hour(); cur.k = c.k; cur.tp = c.tp; cur.wc = c.wc; cur.pr = c.pr; cur.rh = c.rh; cur.ws = c.ws; cur.fl = feels(cur.tp, cur.ws, cur.rh);
-        fc.cur = cur;
-        return fc;
-    }
-
-    // ---------- Open-Meteo ----------
-    static final String[] OM = {"ecmwf_ifs025", "gfs_seamless", "jma_seamless"};
-
-    static Map<String, Fc> omFetch(double lat, double lon) throws Exception {
-        String url = String.format(Locale.US, "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f", lat, lon) +
-                "&timezone=Asia%2FSeoul&wind_speed_unit=ms&forecast_days=8&models=ecmwf_ifs025,gfs_seamless,jma_seamless" +
-                "&hourly=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,precipitation_probability,precipitation,wind_speed_10m" +
-                "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum";
-        JSONObject j = Http.obj(url, null, 2);
-        JSONObject H = j.getJSONObject("hourly"), D = j.getJSONObject("daily");
-        JSONArray ht = H.getJSONArray("time"), dt = D.getJSONArray("time");
-        String today = dayKey(System.currentTimeMillis()), nk = hourKey(System.currentTimeMillis());
-        Map<String, Fc> out = new HashMap<>();
-        for (int m = 0; m < 3; m++) {
-            String s = "_" + OM[m];
-            Fc fc = new Fc();
-            JSONArray tp = H.optJSONArray("temperature_2m" + s);
-            if (tp == null) continue;
-            for (int i = 0; i < ht.length(); i++) {
-                if (tp.isNull(i)) continue;
-                String t = ht.getString(i);
-                Hour h = new Hour(); h.k = t.substring(0, 4) + t.substring(5, 7) + t.substring(8, 10) + t.substring(11, 13);
-                h.tp = tp.getDouble(i);
-                h.wc = optInt(H.optJSONArray("weather_code" + s), i);
-                h.pop = optInt(H.optJSONArray("precipitation_probability" + s), i);
-                h.pr = optD(H.optJSONArray("precipitation" + s), i);
-                h.rh = optD(H.optJSONArray("relative_humidity_2m" + s), i);
-                h.ws = optD(H.optJSONArray("wind_speed_10m" + s), i);
-                h.fl = optD(H.optJSONArray("apparent_temperature" + s), i);
-                fc.hours.add(h);
-            }
-            for (int i = 0; i < dt.length(); i++) {
-                String d = dt.getString(i).replace("-", "");
-                if (d.compareTo(today) < 0) continue;
-                Double mx = optD(D.optJSONArray("temperature_2m_max" + s), i);
-                if (mx == null) continue;
-                Day day = new Day(); day.d = d; day.mx = mx; day.mn = optD(D.optJSONArray("temperature_2m_min" + s), i);
-                day.wc = optInt(D.optJSONArray("weather_code" + s), i); day.pop = optInt(D.optJSONArray("precipitation_probability_max" + s), i);
-                day.pr = optD(D.optJSONArray("precipitation_sum" + s), i);
-                fc.days.add(day);
-            }
-            if (fc.hours.isEmpty()) continue;
-            Hour c = fc.hours.get(0);
-            for (Hour h : fc.hours) if (h.k.equals(nk)) { c = h; break; }
-            Hour cur = new Hour(); cur.k = c.k; cur.tp = c.tp; cur.wc = c.wc; cur.pop = c.pop; cur.pr = c.pr; cur.rh = c.rh; cur.ws = c.ws;
-            cur.fl = c.fl != null ? c.fl : feels(c.tp, c.ws, c.rh);
-            fc.cur = cur;
-            out.put(m == 0 ? "ecmwf" : m == 1 ? "gfs" : "jma", fc);
-        }
-        return out;
-    }
-
     static Integer optInt(JSONArray a, int i) { return a == null || a.isNull(i) ? null : a.optInt(i); }
     static Double optD(JSONArray a, int i) { return a == null || a.isNull(i) ? null : a.optDouble(i); }
 
     // ---------- 스냅샷 ----------
-    static JSONObject build(double lat, double lon, boolean withCompare) throws Exception {
-        final Fc[] res = new Fc[5];
-        final Exception[] errs = new Exception[5];
+    /** regions: [{lat,lon,name}] 첫 번째가 기준 지역 */
+    static JSONObject build(JSONArray regions) throws Exception {
+        int n = Math.min(6, regions.length());
+        final Fc[] res = new Fc[n];
         List<Thread> ts = new ArrayList<>();
-        ts.add(new Thread(() -> { try { res[0] = kmaFetch(lat, lon); } catch (Exception e) { errs[0] = e; } }));
-        ts.add(new Thread(() -> { try { Map<String, Fc> m = omFetch(lat, lon); res[2] = m.get("ecmwf"); res[3] = m.get("gfs"); res[4] = m.get("jma"); } catch (Exception e) { errs[2] = e; } }));
-        if (withCompare) ts.add(new Thread(() -> { try { res[1] = metFetch(lat, lon); } catch (Exception e) { errs[1] = e; } }));
+        for (int i = 0; i < n; i++) {
+            final int idx = i; final JSONObject r = regions.getJSONObject(i);
+            ts.add(new Thread(() -> { try { res[idx] = kmaFetch(r.getDouble("lat"), r.getDouble("lon"), idx == 0); } catch (Exception ignored) {} }));
+        }
         for (Thread t : ts) t.start();
         for (Thread t : ts) t.join(60000);
-        Fc main = res[0] != null ? res[0] : res[2];
-        String mainSrc = res[0] != null ? "기상청" : "유럽 ECMWF";
+        Fc main = res[0];
         if (main == null) throw new Exception("fetch failed");
         long now = System.currentTimeMillis();
         String today = dayKey(now), nk = hourKey(now);
         JSONObject o = new JSONObject();
-        o.put("at", now); o.put("src", mainSrc); o.put("kmaOk", res[0] != null);
+        o.put("at", now); o.put("src", "기상청"); o.put("kmaOk", true);
         Hour c = main.cur;
         JSONObject cur = new JSONObject();
         cur.put("tp", c.tp); cur.put("wc", c.wc == null ? 3 : c.wc); if (c.fl != null) cur.put("fl", c.fl); if (c.rh != null) cur.put("rh", c.rh);
@@ -456,16 +348,18 @@ final class WidgetData {
         }
         o.put("days", ds);
         JSONArray cmp = new JSONArray();
-        for (int i = 0; i < 5; i++) {
+        int[] cols = {0xFFF0C66D, 0xFF5DB9FF, 0xFFFF9D5C, 0xFF6FD3FF, 0xFF57D99A, 0xFFC9A0FF};
+        for (int i = 0; i < n; i++) {
+            JSONObject r = regions.getJSONObject(i);
             JSONObject x = new JSONObject();
-            x.put("n", SRC_NAMES[i]); x.put("color", SRC_COLORS[i]);
+            x.put("n", r.optString("name")); x.put("color", cols[i % cols.length]);
             Fc f = res[i];
             if (f != null && f.cur != null) {
                 x.put("tp", f.cur.tp); x.put("wc", f.cur.wc == null ? 3 : f.cur.wc);
                 Day d = null; for (Day z : f.days) if (z.d.equals(today)) d = z;
                 if (d != null) {
                     x.put("mx", d.mx); x.put("mn", d.mn);
-                    if (d.pop != null) x.put("rain", d.pop + "%"); else if (d.pr != null) x.put("rain", d.pr < 0.05 ? "0㎜" : (Math.round(d.pr * 10) / 10.0) + "㎜");
+                    if (d.pop != null) x.put("rain", d.pop + "%");
                 }
             }
             cmp.put(x);

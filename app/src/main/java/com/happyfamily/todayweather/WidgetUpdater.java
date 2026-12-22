@@ -47,7 +47,7 @@ final class WidgetUpdater {
             long at = prefs(c).getLong("snapAt", 0);
             if (System.currentTimeMillis() - at < STALE_MS) return;
         }
-        if (!hasWidgets(c)) return;
+        if (!hasWidgets(c) || !Pro.is(c)) return;
         JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         JobInfo job = new JobInfo.Builder(JOB_ID, new ComponentName(c, WidgetJob.class))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
@@ -72,6 +72,14 @@ final class WidgetUpdater {
                 || m.getAppWidgetIds(new ComponentName(c, CompareWidget.class)).length > 0;
     }
 
+    /** 비교 지역 목록(앱에서 보냄). 첫 번째가 기준 지역 */
+    static void saveRegions(Context c, String json) {
+        String old = prefs(c).getString("regions", "");
+        if (json.equals(old)) return;
+        prefs(c).edit().putString("regions", json).apply();
+        schedule(c, true);
+    }
+
     static void savePlace(Context c, String json) {
         try {
             JSONObject n = new JSONObject(json);
@@ -90,6 +98,7 @@ final class WidgetUpdater {
 
     /** 작업 스레드에서 호출 */
     static void refreshNow(Context c) {
+        if (!Pro.is(c)) { updateAll(c); return; } // 위젯은 PRO 기능
         try {
             String ps = prefs(c).getString("place", null);
             JSONObject place = ps != null ? new JSONObject(ps) : new JSONObject("{\"lat\":37.5636,\"lon\":126.9834,\"name\":\"서울 중구\",\"sub\":\"\",\"gps\":false}");
@@ -116,7 +125,21 @@ final class WidgetUpdater {
                     prefs(c).edit().putString("place", place.toString()).apply();
                 }
             }
-            JSONObject snap = WidgetData.build(place.getDouble("lat"), place.getDouble("lon"), true);
+            JSONArray regs = new JSONArray(prefs(c).getString("regions", "[]"));
+            JSONArray list = new JSONArray();
+            JSONObject first = new JSONObject();
+            first.put("lat", place.getDouble("lat")); first.put("lon", place.getDouble("lon"));
+            first.put("name", place.optString("name").replaceAll("^.* ", ""));
+            list.put(first);
+            for (int i = 0; i < regs.length(); i++) {
+                JSONObject r = regs.getJSONObject(i);
+                if (WidgetData.dist(r.getDouble("lat"), r.getDouble("lon"), place.getDouble("lat"), place.getDouble("lon")) < 0.5) {
+                    first.put("name", r.optString("name")); continue;
+                }
+                list.put(r);
+            }
+            if (!Pro.is(c)) { while (list.length() > 2) list.remove(list.length() - 1); }
+            JSONObject snap = WidgetData.build(list);
             snap.put("name", place.optString("name")); snap.put("sub", place.optString("sub")); snap.put("gps", place.optBoolean("gps"));
             // 기상청이 실패해 대체 출처로 채웠으면 10분 뒤 다시 시도
             long at = snap.optBoolean("kmaOk", true) ? System.currentTimeMillis() : System.currentTimeMillis() - STALE_MS + 10 * 60_000L;
@@ -179,7 +202,7 @@ final class WidgetUpdater {
         Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas cv = new Canvas(b);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(0x1A10233F);
+        p.setColor(0x26FFFFFF);
         cv.drawRoundRect(new RectF(0, 0, w, h), h / 2f, h / 2f, p);
         double sp = Math.max(1, hi - lo);
         float x0 = (float) ((mn - lo) / sp * w), x1 = (float) ((mx - lo) / sp * w);
@@ -199,6 +222,13 @@ final class WidgetUpdater {
         RemoteViews rv;
         PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        if (!Pro.is(c)) {
+            rv = new RemoteViews(c.getPackageName(), R.layout.w_loading);
+            rv.setTextViewText(R.id.msg, "위젯은 PRO에서 쓸 수 있어요\n눌러서 앱에서 PRO 열기");
+            rv.setOnClickPendingIntent(R.id.root, open);
+            m.updateAppWidget(id, rv);
+            return;
+        }
         if (snapS == null) {
             rv = new RemoteViews(c.getPackageName(), R.layout.w_loading);
             rv.setTextViewText(R.id.msg, prefs(c).getLong("failAt", 0) > 0 ? "날씨를 불러오지 못했어요\n눌러서 앱 열기" : "날씨를 불러오는 중…");
@@ -224,19 +254,17 @@ final class WidgetUpdater {
             if (compare) {
                 if (w < 250) {
                     rv = new RemoteViews(c.getPackageName(), R.layout.c_2x2);
-                    rv.setTextViewText(R.id.ktitle, "오늘 최고 / 최저");
+                    rv.setTextViewText(R.id.ktitle, "지역 비교 · 지금 기온");
                     int[] kn = {R.id.kn0, R.id.kn1, R.id.kn2, R.id.kn3}, kv = {R.id.kv0, R.id.kv1, R.id.kv2, R.id.kv3};
-                    // 2×2 는 기상청·유럽·미국·일본 (노르웨이는 오늘 남은 시간만 있어 최고기온이 낮게 보여 제외)
-                    int[] pick = {0, 2, 3, 4};
                     int shown = 0;
-                    for (int i : pick) {
-                        if (i >= cmp.length()) continue;
+                    for (int i = 0; i < cmp.length() && shown < 4; i++) {
                         JSONObject x = cmp.getJSONObject(i);
-                        rv.setTextViewText(kn[shown], x.getString("n"));
-                        rv.setTextViewText(kv[shown], x.has("mx") ? deg(x.getDouble("mx")) + " / " + deg(x.getDouble("mn")) : "–");
+                        rv.setTextViewText(kn[shown], x.optString("n"));
+                        rv.setTextViewText(kv[shown], x.has("tp") ? deg(x.getDouble("tp")) + (x.has("mx") ? "  " + deg(x.getDouble("mx")) + "/" + deg(x.getDouble("mn")) : "") : "–");
                         shown++;
                     }
-                    rv.setTextViewText(R.id.kfoot, "출처 " + shown + "곳 비교");
+                    for (int i = shown; i < 4; i++) { rv.setTextViewText(kn[i], ""); rv.setTextViewText(kv[i], ""); }
+                    rv.setTextViewText(R.id.kfoot, "지역 " + cmp.length() + "곳 비교");
                 } else {
                     rv = new RemoteViews(c.getPackageName(), h >= 220 ? R.layout.c_4x4 : R.layout.c_4x2);
                     rv.setImageViewResource(R.id.ic, icon(wc, nt));
@@ -248,7 +276,7 @@ final class WidgetUpdater {
                             cr = {R.id.cr0, R.id.cr1, R.id.cr2, R.id.cr3, R.id.cr4};
                     for (int i = 0; i < 5; i++) {
                         JSONObject x = i < cmp.length() ? cmp.getJSONObject(i) : new JSONObject();
-                        rv.setTextColor(cd[i], x.optInt("color", 0xFF1E6FE6));
+                        rv.setTextColor(cd[i], x.optInt("color", 0xFFF0C66D));
                         rv.setTextViewText(cn[i], x.optString("n"));
                         if (x.has("tp")) {
                             rv.setImageViewResource(ci[i], icon(x.optInt("wc", 3), nt));
@@ -310,7 +338,7 @@ final class WidgetUpdater {
                     String k = x.getString("k");
                     boolean mid = k.equals(tmr);
                     rv.setTextViewText(ht[i], i == 0 ? "지금" : mid ? "내일" : Integer.parseInt(k.substring(8)) + "시");
-                    rv.setTextColor(ht[i], mid ? 0xFF1E6FE6 : 0xFF5D6E86);
+                    rv.setTextColor(ht[i], mid ? 0xFFF0C66D : 0xFF9DB2D4);
                     rv.setImageViewResource(hi[i], icon(x.optInt("wc", 3), night(k)));
                     rv.setTextViewText(hv[i], deg(x.getDouble("tp")));
                     rv.setTextViewText(hp[i], x.has("pop") ? (x.getInt("pop") > 0 ? x.getInt("pop") + "%" : "") : (x.optDouble("pr", 0) >= 0.1 ? x.getDouble("pr") + "㎜" : ""));
