@@ -15,7 +15,7 @@
     saved: store.get('saved', []),
     unit: store.get('unit', 'C'),
     alerts: store.get('alerts', { rain: true, commute: true, heatcold: false, off: {} }),
-    data: {}, air: {}, yday: {},
+    data: {}, met: {}, air: {}, yday: {}, agRegion: 0, agView: 'today',
     cache: store.get('cache2', {}),
     overlay: null, query: '', results: null, searching: false,
     locating: false, adVisible: false
@@ -130,10 +130,25 @@
     catch (e) { st.air[k] = { status: 'err', err: e.message }; }
     render();
   }
+  // 기관 비교용 노르웨이 MET 예보(지역별)
+  function metSlot(r) { const k = locKey(r); return st.met[k] || (st.met[k] = { status: 'idle' }); }
+  async function loadMet(r, force) {
+    const s = metSlot(r);
+    if (s.busy) return;
+    if (!force && s.status === 'ok' && Date.now() - s.at < TTL) return;
+    s.busy = true; if (s.status !== 'ok') s.status = 'loading'; render();
+    try { Object.assign(s, { status: 'ok', d: await Sources.fetchAgency('metno', r), at: Date.now(), err: null }); }
+    catch (e) { if (s.status !== 'ok') Object.assign(s, { status: 'err', err: e.message || '불러오지 못했어요' }); }
+    s.busy = false; render();
+  }
+  const agSlot = (k, r) => k === 'kma' ? slot(r) : metSlot(r);
   async function loadAll(force) {
     const rs = regions();
     syncNative();
     if (rs[0]) loadYday(rs[0]);
+    const ag = rs[Math.min(st.agRegion, rs.length - 1)] || rs[0];
+    if (rs[0]) loadMet(rs[0], force);
+    if (ag && ag !== rs[0]) loadMet(ag, force);
     await Promise.all(rs.map(r => load(r, force)));
   }
   async function refresh(force) {
@@ -229,6 +244,7 @@
       h += `<div class="hero-card"><img src="img/hero.webp" alt=""><div class="in"><div class="loc">${esc(st.locating ? '현재 위치 찾는 중…' : fullName(base))}</div><div class="big-temp" style="opacity:.5">··</div><div class="cond">불러오는 중</div></div></div>
         <div class="advice"><div class="glass"><div class="sk" style="height:60px"></div></div><div class="glass"><div class="sk" style="height:60px"></div></div></div>`;
     }
+    h += agencyTeaser(base);
     h += `<div class="cmp-head"><b>지역 비교</b><span>${st.pro ? `${rs.length}개 비교 중` : `${rs.length} / ${FREE_LIMIT}개`}</span></div>`;
     const bt = s.status === 'ok' ? s.d.cur.tp : null;
     rs.forEach((r, i) => {
@@ -316,6 +332,7 @@
       .map(x => x.t !== undefined ? x : { name: shortName(x), t: slot(x).status === 'ok' ? slot(x).d.cur.tp : null })
       .filter(x => x.t != null).sort((a, b) => b.t - a.t);
     h += `<div class="glass sun-arc locked"><h4 class="card-h">지역 간 온도 비교 그래프 <span class="pro-tag">PRO</span></h4>${barChart(pts)}${veil('어디가 제일 따뜻한지 한눈에')}</div>`;
+    h += `<button class="ghost" data-act="agfor" data-i="${st.detail}">이 지역 기관별 예보 비교 보기 ›</button>`;
     if (!r.gps || st.detail > 0) h += `<button class="danger" data-act="remove">${Icons.r.trash}이 지역 비교에서 빼기</button>`;
     return h;
   }
@@ -329,6 +346,108 @@
       const col = cols[Math.min(cols.length - 1, Math.floor(i * cols.length / pts.length))];
       return `<text x="0" y="${i * rowH + 16}" font-size="11.5" fill="#9db2d4">${esc(p.name)} ${T(p.t)}</text><rect x="86" y="${i * rowH + 6}" width="${w.toFixed(1)}" height="12" rx="6" fill="${col}"/>`;
     }).join('') + '</svg>';
+  }
+
+
+  // ---------- 화면: 기관 비교(무료) ----------
+  const AG = Sources.AGENCIES;
+  const rainTxt = d => d ? (d.pop != null ? d.pop + '%' + (mm(d.pr) ? `<small class="tmm">${mm(d.pr)}</small>` : '') : (d.pr != null ? (mm(d.pr) || '0㎜') : '–')) : '–';
+  const isRainDay = d => d && (d.pop != null ? d.pop >= 50 : (d.pr || 0) >= 1);
+  function agencyTeaser(r) {
+    const rows = AG.map(a => ({ a, s: agSlot(a.k, r) }));
+    const ok = rows.filter(x => x.s.status === 'ok');
+    let body = rows.map(({ a, s }) => {
+      if (s.status !== 'ok') return `<div class="agr"><i style="background:${a.color}"></i><span class="an">${a.n}</span><span class="av">${s.status === 'err' ? '불러오지 못함' : '불러오는 중…'}</span></div>`;
+      const t = todayOf(s.d) || {};
+      return `<div class="agr"><i style="background:${a.color}"></i><span class="an">${a.n}</span>${Icons.line(s.d.cur.wc, 18).svg}<span class="av num">${T(s.d.cur.tp)} <small>${T(t.mx)} / ${T(t.mn)}</small></span></div>`;
+    }).join('');
+    let note = '';
+    if (ok.length === 2) {
+      const [x, y] = ok.map(o => o.s.d.cur.tp);
+      const df = Math.abs(Math.round(x) - Math.round(y));
+      note = df === 0 ? '두 기관 예보가 지금 같아요' : `지금 기온이 ${dT(df)}° 차이 나요`;
+    }
+    return `<button class="glass agcard" data-act="tab" data-t="agency"><div class="cmp-head" style="margin:0 0 8px"><b>기관별 예보 비교</b><span>${note || '나라별 기상청 예보'} ›</span></div>${body}</button>`;
+  }
+  function agencyView() {
+    const rs = regions();
+    const ri = Math.min(st.agRegion, rs.length - 1);
+    const r = rs[ri];
+    let h = `<p class="p-title">기관 비교</p><p class="p-sub">같은 지역을 나라별 기상청 예보로 나란히 봐요.</p>
+      <div class="chips">${rs.map((x, i) => `<button class="chipbtn ${i === ri ? 'on' : ''}" data-act="agreg" data-i="${i}">${esc(shortName(x))}</button>`).join('')}</div>
+      <div class="seg2">${[['today', '오늘'], ['tomorrow', '내일'], ['week', '주간']].map(([k, n]) => `<button class="${st.agView === k ? 'on' : ''}" data-act="agv" data-v="${k}">${n}</button>`).join('')}</div>`;
+    const ent = AG.map(a => ({ a, s: agSlot(a.k, r) }));
+    const ok = ent.filter(e => e.s.status === 'ok');
+    if (!ok.length) return h + (ent.some(e => e.s.status === 'err') ? `<div class="glass errbox"><b>예보를 불러오지 못했어요</b><button class="btn-gold" data-act="agretry">다시 시도</button></div>` : `<div class="glass" style="padding:16px"><div class="sk" style="height:140px"></div></div>`);
+    if (st.agView === 'week') return h + agencyWeek(ent) + agencyCredits();
+    const di = st.agView === 'today' ? 0 : 1, dk = addDays(today(), di);
+    const rows = ent.map(({ a, s }) => ({ a, s, d: s.status === 'ok' ? s.d.days.find(z => z.d === dk) : null }));
+    h += `<div class="glass vs ag"><table class="num"><tr><th></th><th></th>${di ? '' : '<th>현재</th>'}<th>최고</th><th>최저</th><th>강수</th></tr>`;
+    h += rows.map(({ a, s, d }) => s.status === 'ok' && d
+      ? `<tr><td><span class="agn"><i style="background:${a.color}"></i>${a.n}</span></td><td class="ic">${Icons.line(d.wc, 20).svg}</td>${di ? '' : `<td>${T(s.d.cur.tp)}</td>`}<td>${T(d.mx)}${d.partial ? '*' : ''}</td><td class="lo">${T(d.mn)}${d.partial ? '*' : ''}</td><td class="rain">${rainTxt(d)}</td></tr>`
+      : `<tr><td><span class="agn"><i style="background:${a.color}"></i>${a.n}</span></td><td colspan="${di ? 4 : 5}" style="text-align:right;color:var(--sub)">${s.status === 'err' ? '불러오지 못했어요' : s.status === 'ok' ? '자료 없음' : '불러오는 중…'}</td></tr>`).join('');
+    h += '</table>';
+    const good = rows.filter(x => x.s.status === 'ok' && x.d);
+    if (good.length === 2) {
+      const mxD = Math.abs(good[0].d.mx - good[1].d.mx), mnD = Math.abs(good[0].d.mn - good[1].d.mn);
+      const wet = good.filter(x => isRainDay(x.d)).length;
+      const verdict = wet === 2 ? '두 기관 모두 비 소식이 있어요. 우산을 챙기세요.' : wet === 1 ? `${good.find(x => isRainDay(x.d)).a.n}만 비를 예보해요. 접이식 우산이 있으면 든든해요.` : '두 기관 모두 비 소식이 없어요.';
+      h += `<p class="sum">최고 ${dT(mxD)}° · 최저 ${dT(mnD)}° 차이 · ${verdict}</p>`;
+    }
+    if (!di && rows.some(x => x.d && x.d.partial)) h += `<p class="sum" style="font-size:11.5px">* 노르웨이 MET은 지금 이후 예보만 있어 오늘 최고·최저가 다르게 보일 수 있어요.</p>`;
+    h += '</div>';
+    // 시간별 기온 비교
+    const t = kst(); const startH = di === 0 ? t.h : 0, n = 24 - startH;
+    if (n >= 3) {
+      const series = ok.map(({ a, s }) => ({ color: a.color, pts: Array.from({ length: n }, (_, i) => { const k = dk + pad(startH + i); const hh = s.d.hours.find(z => z.k === k); return [i, hh ? hh.tp : null]; }) }));
+      const xs = Array.from({ length: n }, (_, i) => ((startH + i) % 3 === 0 ? (startH + i) + '시' : ''));
+      h += `<div class="glass" style="padding:16px;margin-bottom:12px"><h4 class="card-h">시간별 기온 비교 <small style="color:var(--sub);font-weight:600">${di ? '내일 0~23시' : '지금부터 자정까지'}</small></h4>${lineChart(series, xs, n, 160)}${agLegend()}</div>`;
+      const rr = ok.map(({ a, s }) => {
+        const hs = s.d.hours.filter(z => z.k.startsWith(dk) && +z.k.slice(8) >= startH);
+        const w = hs.filter(z => (z.pop != null ? z.pop >= 50 : (z.pr || 0) >= 0.5) || (z.wc != null && z.wc >= 51));
+        const tot = hs.reduce((x, z) => x + (z.pr || 0), 0);
+        return `<div class="row" style="padding:12px 2px"><div class="tx"><b style="font-size:14px"><span class="agn"><i style="background:${a.color}"></i>${a.n}</span></b></div><div class="end" style="color:var(--txt);font-weight:700;font-size:13.5px">${w.length ? `${+w[0].k.slice(8)}시~${+w[w.length - 1].k.slice(8) + 1}시 비${mm(tot) ? ' · 약 ' + mm(tot) : ''}` : '비 소식 없음'}</div></div>`;
+      }).join('');
+      h += `<div class="glass" style="padding:8px 14px;margin-bottom:12px"><h4 class="card-h" style="margin:8px 0 2px">비 오는 시간 비교</h4>${rr}</div>`;
+    }
+    return h + agencyCredits();
+  }
+  function agencyWeek(ent) {
+    const ok = ent.filter(e => e.s.status === 'ok');
+    const dks = Array.from({ length: 7 }, (_, i) => addDays(today(), i));
+    const ser = [];
+    ok.forEach(({ a, s }) => {
+      const f = fld => dks.map((dk, i) => { const d = s.d.days.find(z => z.d === dk); return [i, d ? d[fld] : null]; });
+      ser.push({ color: a.color, pts: f('mx') }, { color: a.color, pts: f('mn'), dash: true, w: 1.8 });
+    });
+    let h = `<div class="glass" style="padding:16px;margin-bottom:12px"><h4 class="card-h">주간 기온 비교 <small style="color:var(--sub);font-weight:600">실선 최고 · 점선 최저</small></h4>${lineChart(ser, dks.map((d, i) => i ? DOW[dowOf(d)] : '오늘'), 7, 180)}${agLegend()}</div>`;
+    h += `<div class="glass vs ag" style="overflow-x:auto"><table class="num wk7"><tr><th></th>${dks.map((d, i) => `<th>${i ? DOW[dowOf(d)] : '오늘'}</th>`).join('')}</tr>`;
+    h += ent.map(({ a, s }) => `<tr><td><span class="agn"><i style="background:${a.color}"></i>${a.n.replace(/ .*/, '')}</span></td>${dks.map(dk => { const d = s.status === 'ok' && s.d.days.find(z => z.d === dk); return `<td>${d ? `${Icons.line(d.wc, 16).svg}<b>${T(d.mx)}</b><span>${T(d.mn)}</span>` : '–'}</td>`; }).join('')}</tr>`).join('');
+    const agree = dks.map(dk => ok.filter(({ s }) => isRainDay(s.d.days.find(z => z.d === dk))).length);
+    h += `<tr><td style="color:var(--sub);font-size:11.5px">비 예보</td>${agree.map(n => `<td style="color:${n ? 'var(--rain)' : 'var(--sub)'};font-weight:800">${n}/${ok.length}</td>`).join('')}</tr></table></div>`;
+    return h;
+  }
+  function agLegend() { return `<div class="legend">${AG.map(a => `<span><i style="background:${a.color}"></i>${a.n}</span>`).join('')}</div>`; }
+  function agencyCredits() {
+    return `<div class="credits">${AG.map(a => `<p><b>${a.n}</b> · ${a.model}<br><span>${a.credit}</span></p>`).join('')}<p style="color:var(--sub)">각 기관 예보를 가공하지 않고 나란히 보여줘요. 노르웨이 MET은 한국 지역에서 유럽중기예보센터(ECMWF) 고해상도 모델을 바탕으로 해요.</p></div>`;
+  }
+  function lineChart(series, xs, n, H) {
+    const W = 330, L = 26, R = 8, Tp = 10, B = 22;
+    const vals = series.flatMap(s => s.pts.map(p => p[1])).filter(v => v != null);
+    if (!vals.length) return '<div class="empty">비교할 자료가 없어요</div>';
+    const lo = Math.floor(Math.min(...vals)) - 1, hi = Math.ceil(Math.max(...vals)) + 1;
+    const step = hi - lo > 16 ? 10 : 5;
+    const x = i => L + i * (W - L - R) / Math.max(1, n - 1), y = v => Tp + (hi - v) / Math.max(1, hi - lo) * (H - Tp - B);
+    let g = '';
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="rgba(255,255,255,.08)"/><text x="${L - 5}" y="${y(v) + 4}" font-size="10" text-anchor="end" fill="#9db2d4">${T(v)}</text>`;
+    xs.forEach((lab, i) => { if (lab) g += `<text x="${x(i)}" y="${H - 6}" font-size="10.5" text-anchor="middle" fill="#9db2d4">${lab}</text>`; });
+    for (const s of series) {
+      const segs = []; let cur = [];
+      s.pts.forEach(([i, v]) => { if (v == null) { if (cur.length) segs.push(cur); cur = []; } else cur.push(x(i).toFixed(1) + ',' + y(v).toFixed(1)); });
+      if (cur.length) segs.push(cur);
+      segs.forEach(sg => g += `<polyline fill="none" stroke="${s.color}" stroke-width="${s.w || 2.4}" stroke-linejoin="round" stroke-linecap="round" ${s.dash ? 'stroke-dasharray="4 4"' : ''} points="${sg.join(' ')}"/>`);
+    }
+    return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="기온 비교 그래프">${g}</svg>`;
   }
 
   // ---------- 화면: 알림 ----------
@@ -382,6 +501,7 @@
     return `<div class="glass vs"><table>
       <tr><th></th><th class="free-col">무료</th><th class="pro-col">PRO</th></tr>
       <tr><td>지역 비교</td><td class="free-col">2개</td><td class="pro-col">무제한</td></tr>
+      <tr><td>기관별 예보 비교</td><td>○</td><td class="pro-col">○</td></tr>
       <tr><td>옷차림·우산 안내</td><td>○</td><td class="pro-col">○</td></tr>
       <tr><td>시간별·주간 상세</td><td class="free-col">—</td><td class="pro-col">○</td></tr>
       <tr><td>비/눈·출근길 알림</td><td class="free-col">—</td><td class="pro-col">○</td></tr>
@@ -397,9 +517,9 @@
         <button class="row" data-act="unit"><div class="tx"><b>온도 단위</b><small>${st.unit === 'F' ? '화씨 °F' : '섭씨 °C'}</small></div><div class="end">${Icons.r.chev}</div></button>
         <button class="row" data-act="restore"><div class="tx"><b>구매 복원</b><small>기기를 바꿨다면 여기서 되살려요</small></div><div class="end">${Icons.r.chev}</div></button>
         <button class="row" data-act="mail"><div class="tx"><b>문의하기</b><small style="user-select:text;-webkit-user-select:text">happyfamily1984.3@gmail.com</small></div><div class="end">${Icons.r.chev}</div></button>
-        <button class="row" data-act="about"><div class="tx"><b>자료 출처 · 개인정보</b><small>기상청 · 에어코리아 · 개인정보처리방침</small></div><div class="end">${Icons.r.chev}</div></button>
+        <button class="row" data-act="about"><div class="tx"><b>자료 출처 · 개인정보</b><small>기상청 · 노르웨이 MET · 에어코리아 · 개인정보처리방침</small></div><div class="end">${Icons.r.chev}</div></button>
       </div>
-      <p class="lock-note">날씨 자료: 기상청 단기예보 · 발표 시각을 화면에 함께 표시해요.</p>
+      <p class="lock-note">날씨 자료: 기상청 단기·중기예보(발표 시각 표시) · 노르웨이 기상청 MET Norway (CC BY 4.0)</p>
       <p class="lock-note" style="margin-top:2px">버전 ${esc(N && N.appVersion ? N.appVersion() : '2.0.0')}</p>`;
   }
 
@@ -443,6 +563,7 @@
     st.overlay = { kind: 'sheet', html: `<h4>자료 출처 · 개인정보<button data-act="close" aria-label="닫기">${Icons.r.x}</button></h4>
       <div class="glass" style="padding:4px 0">
       <div class="row"><div class="tx"><b>기상청</b><small>단기예보·초단기실황·중기예보 조회서비스(공공데이터포털). 공공누리 제1유형에 따라 출처를 표시합니다.</small></div></div>
+      <div class="row"><div class="tx"><b>노르웨이 기상청 MET Norway</b><small>Data from MET Norway (api.met.no), CC BY 4.0. 한국 지역은 ECMWF 고해상도 모델 기반 예보예요.</small></div></div>
       <div class="row"><div class="tx"><b>에어코리아(한국환경공단)</b><small>대기오염정보·측정소정보 조회서비스. 측정값은 실시간 관측 자료로 확정 전 값일 수 있어요.</small></div></div>
       <div class="row"><div class="tx"><b>위치정보</b><small>현재 위치는 날씨 조회에만 쓰며 운영자 서버에 저장하지 않아요. 날씨·미세먼지를 받기 위해 좌표(격자)가 공공데이터포털로 전송돼요.</small></div></div>
       <div class="row"><div class="tx"><b>광고</b><small>무료 버전은 Google AdMob 배너 광고를 보여주며, 광고 제공을 위해 광고 ID 등 기기 정보가 Google에 전송될 수 있어요. PRO는 광고가 없어요.</small></div></div>
@@ -477,16 +598,19 @@
     const m = $('#main');
     const sc = m.scrollTop;
     const hrsEl = m.querySelector('.hrs'); const hs = hrsEl ? hrsEl.scrollLeft : 0;
-    m.innerHTML = view === 'detail' ? detailView() : view === 'alerts' ? alertsView() : view === 'settings' ? settingsView() : homeView();
+    m.innerHTML = view === 'detail' ? detailView() : view === 'agency' ? agencyView() : view === 'alerts' ? alertsView() : view === 'settings' ? settingsView() : homeView();
     if (lastView === view) { m.scrollTop = sc; const he = m.querySelector('.hrs'); if (he) he.scrollLeft = hs; } else m.scrollTop = 0;
     lastView = view;
-    $('#tabbar').innerHTML = [['home', '비교', Icons.tab.cmp], ['alerts', '알림', Icons.tab.bell], ['settings', '설정', Icons.tab.gear]]
+    $('#tabbar').innerHTML = [['home', '지역', Icons.tab.cmp], ['agency', '기관', Icons.tab.globe], ['alerts', '알림', Icons.tab.bell], ['settings', '설정', Icons.tab.gear]]
       .map(([k, n, ic]) => `<button class="${st.tab === k ? 'on' : ''}" data-act="tab" data-t="${k}">${ic}${n}</button>`).join('');
     const band = $('#adband');
     band.hidden = st.pro || !st.adVisible;
     document.documentElement.style.setProperty('--ad-h', band.hidden ? '0px' : '50px');
   }
-  function goTab(t) { st.tab = t; st.detail = null; render(); }
+  function goTab(t) {
+    st.tab = t; st.detail = null; render();
+    if (t === 'agency') { const rs = regions(); const r = rs[Math.min(st.agRegion, rs.length - 1)]; if (r) { load(r, false); loadMet(r, false); } }
+  }
 
   // ---------- 네이티브 연동 ----------
   function syncNative() {
@@ -524,6 +648,10 @@
       if (slot(r).status === 'err') { load(r, true); return; }
       st.detail = i; render(); if (st.pro) loadAir(r);
     } else if (a === 'back') { st.detail = null; render(); }
+    else if (a === 'agreg') { st.agRegion = +el.dataset.i; const r = regions()[st.agRegion]; render(); if (r) { load(r, false); loadMet(r, false); } }
+    else if (a === 'agv') { st.agView = el.dataset.v; render(); }
+    else if (a === 'agretry') { const r = regions()[Math.min(st.agRegion, regions().length - 1)]; if (r) { load(r, true); loadMet(r, true); } }
+    else if (a === 'agfor') { st.agRegion = +el.dataset.i; goTab('agency'); }
     else if (a === 'retry') { const r = regions()[st.detail || 0]; if (r) load(r, true); }
     else if (a === 'refresh') { toast('새로 불러오는 중'); refresh(true); }
     else if (a === 'pro') proSheet();

@@ -8,17 +8,18 @@ import android.os.Bundle;
 
 /** 오늘날씨 위젯(크기에 따라 1×1 ~ 4×4 배치) */
 public class WeatherWidget extends AppWidgetProvider {
-    protected boolean compare() { return false; }
+    /** 0 오늘날씨, 1 지역 비교, 2 기관 비교 */
+    protected int mode() { return 0; }
 
     @Override
     public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
-        for (int id : ids) WidgetUpdater.render(c, m, id, compare());
+        for (int id : ids) WidgetUpdater.render(c, m, id, mode());
         WidgetUpdater.schedule(c, false);
     }
 
     @Override
     public void onAppWidgetOptionsChanged(Context c, AppWidgetManager m, int id, Bundle opt) {
-        WidgetUpdater.render(c, m, id, compare());
+        WidgetUpdater.render(c, m, id, mode());
     }
 
     @Override

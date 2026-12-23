@@ -220,6 +220,59 @@
     return null;
   }
 
+  // ---------- 노르웨이 기상청 MET Norway (api.met.no, CC BY 4.0, 상업 이용 가능) ----------
+  // 이용 조건: 앱을 알아볼 수 있는 User-Agent 필수, 좌표는 소수점 4자리까지, 출처 표기
+  const MET_SYM = { clearsky: 0, fair: 1, partlycloudy: 2, cloudy: 3, fog: 45, lightrain: 61, rain: 63, heavyrain: 65, lightrainshowers: 80, rainshowers: 81, heavyrainshowers: 82, lightsleet: 66, sleet: 66, heavysleet: 67, lightsleetshowers: 66, sleetshowers: 66, heavysleetshowers: 67, lightsnow: 71, snow: 73, heavysnow: 75, lightsnowshowers: 85, snowshowers: 85, heavysnowshowers: 86 };
+  function metCode(sym) {
+    if (!sym) return null;
+    const s = sym.split('_')[0];
+    if (/thunder/.test(s)) return 95;
+    return MET_SYM[s] ?? 3;
+  }
+  const MET_UA = 'TodayWeatherKR/2.1 github.com/happyfamily1984/today-weather';
+  async function metFetch(loc) {
+    const url = `https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${loc.lat.toFixed(4)}&lon=${loc.lon.toFixed(4)}`;
+    let j;
+    try { j = await getJson(url, { 'User-Agent': MET_UA }, 2); } catch (e) { throw new Error('노르웨이 기상청 서버 응답이 없어요'); }
+    const ts = j.properties.timeseries;
+    const hours = [], byDay = {};
+    for (const e of ts) {
+      const t = kst(Date.parse(e.time));
+      const k = hourKey(t), d = dayKey(t);
+      const inst = e.data.instant.details;
+      const n1 = e.data.next_1_hours, n6 = e.data.next_6_hours;
+      const n = n1 || n6;
+      const wc = metCode(n && n.summary && n.summary.symbol_code);
+      if (n1) hours.push({ k, tp: inst.air_temperature, wc, pop: null, pr: n1.details.precipitation_amount ?? 0, rh: inst.relative_humidity, ws: inst.wind_speed });
+      const b = byDay[d] = byDay[d] || { tps: [], codes: [], pr: 0, prHours: new Set() };
+      b.tps.push(inst.air_temperature);
+      if (t.h >= 6 && t.h <= 20 && wc != null) b.codes.push(wc);
+      if (n1) { b.pr += n1.details.precipitation_amount || 0; b.prHours.add(t.h); }
+      else if (n6 && !b.prHours.has(t.h)) { b.pr += n6.details.precipitation_amount || 0; for (let i = 0; i < 6; i++) b.prHours.add(t.h + i); }
+    }
+    const today = dayKey(kst());
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(today, i), b = byDay[d];
+      if (!b || !b.tps.length) continue;
+      const wet = b.codes.filter(c => c >= 51);
+      days.push({ d, wc: wet.length ? mode(wet) : mode(b.codes.length ? b.codes : [3]), mx: Math.max(...b.tps), mn: Math.min(...b.tps), pop: null, pr: round1(b.pr), partial: i === 0 });
+    }
+    const f = ts[0].data.instant.details;
+    const c0 = hours[0] || {};
+    const cur = { tp: f.air_temperature, rh: f.relative_humidity, ws: f.wind_speed, wc: c0.wc, pop: null, pr: c0.pr };
+    cur.fl = feels(cur.tp, cur.ws, cur.rh);
+    return { cur, hours, days, updated: Date.parse(j.properties.meta.updated_at) };
+  }
+
+  // 비교하는 기관. 원본 API로 한국 지점 예보를 받을 수 있는 기관만 넣는다.
+  // (미국 NWS api.weather.gov 는 미국 영토만, 일본 JMA 는 일본 지역만 제공, ECMWF 공개자료는 전 지구 GRIB 파일만 있어 앱에서 지점 조회 불가)
+  const AGENCIES = [
+    { k: 'kma', n: '기상청', country: '대한민국', model: '기상청 단기·중기예보', color: '#f0c66d', credit: '기상청 · 공공데이터포털 (공공누리 제1유형)' },
+    { k: 'metno', n: '노르웨이 MET', country: '노르웨이', model: 'ECMWF 고해상도 모델 기반', color: '#ff8fa3', credit: 'Data from MET Norway (api.met.no) · CC BY 4.0' }
+  ];
+  function fetchAgency(k, loc) { return k === 'kma' ? kmaFetch(loc) : metFetch(loc); }
+
   function mode(arr) {
     const c = {}; let best = arr[0], bc = 0;
     for (const v of arr) { c[v] = (c[v] || 0) + 1; if (c[v] > bc) { bc = c[v]; best = v; } }
@@ -312,5 +365,5 @@
     }));
   }
 
-  window.Sources = { fetchKma: kmaFetch, yesterdayTemp, airFetch, sunTimes, toGrid, quickTemps };
+  window.Sources = { fetchKma: kmaFetch, fetchAgency, AGENCIES, yesterdayTemp, airFetch, sunTimes, toGrid, quickTemps };
 })();

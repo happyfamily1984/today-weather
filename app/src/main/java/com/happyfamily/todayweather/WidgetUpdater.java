@@ -69,7 +69,8 @@ final class WidgetUpdater {
     static boolean hasWidgets(Context c) {
         AppWidgetManager m = AppWidgetManager.getInstance(c);
         return m.getAppWidgetIds(new ComponentName(c, WeatherWidget.class)).length > 0
-                || m.getAppWidgetIds(new ComponentName(c, CompareWidget.class)).length > 0;
+                || m.getAppWidgetIds(new ComponentName(c, CompareWidget.class)).length > 0
+                || m.getAppWidgetIds(new ComponentName(c, AgencyWidget.class)).length > 0;
     }
 
     /** 비교 지역 목록(앱에서 보냄). 첫 번째가 기준 지역 */
@@ -171,8 +172,9 @@ final class WidgetUpdater {
     // ---------- 그리기 ----------
     static void updateAll(Context c) {
         AppWidgetManager m = AppWidgetManager.getInstance(c);
-        for (int id : m.getAppWidgetIds(new ComponentName(c, WeatherWidget.class))) render(c, m, id, false);
-        for (int id : m.getAppWidgetIds(new ComponentName(c, CompareWidget.class))) render(c, m, id, true);
+        for (int id : m.getAppWidgetIds(new ComponentName(c, WeatherWidget.class))) render(c, m, id, 0);
+        for (int id : m.getAppWidgetIds(new ComponentName(c, CompareWidget.class))) render(c, m, id, 1);
+        for (int id : m.getAppWidgetIds(new ComponentName(c, AgencyWidget.class))) render(c, m, id, 2);
     }
 
     static int icon(int code, boolean night) {
@@ -212,7 +214,9 @@ final class WidgetUpdater {
         return b;
     }
 
-    static void render(Context c, AppWidgetManager m, int id, boolean compare) {
+    /** mode: 0 오늘날씨, 1 지역 비교, 2 기관 비교 */
+    static void render(Context c, AppWidgetManager m, int id, int mode) {
+        boolean compare = mode != 0;
         Bundle opt = m.getAppWidgetOptions(id);
         int w = opt.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0);
         int h = opt.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0);
@@ -229,7 +233,7 @@ final class WidgetUpdater {
             m.updateAppWidget(id, rv);
             return;
         }
-        if (snapS != null && !snapS.contains("\"v\":2")) { prefs(c).edit().remove("snap").putLong("snapAt", 0).apply(); snapS = null; }
+        if (snapS != null && !snapS.contains("\"v\":3")) { prefs(c).edit().remove("snap").putLong("snapAt", 0).apply(); snapS = null; }
         if (snapS == null) {
             rv = new RemoteViews(c.getPackageName(), R.layout.w_loading);
             rv.setTextViewText(R.id.msg, prefs(c).getLong("failAt", 0) > 0 ? "날씨를 불러오지 못했어요\n눌러서 앱 열기" : "날씨를 불러오는 중…");
@@ -253,9 +257,10 @@ final class WidgetUpdater {
             String pop = td.has("pop") ? td.getInt("pop") + "%" : (td.has("pr") ? td.getDouble("pr") + "㎜" : "");
             String upd = WidgetData.fmt(s.getLong("at"), "H:mm") + " " + s.optString("src") + " 기준";
             if (compare) {
+                if (mode == 2) { JSONArray a = s.optJSONArray("agencies"); cmp = a != null ? a : new JSONArray(); }
                 if (w < 250) {
                     rv = new RemoteViews(c.getPackageName(), R.layout.c_2x2);
-                    rv.setTextViewText(R.id.ktitle, "지역 비교 · 지금 기온");
+                    rv.setTextViewText(R.id.ktitle, mode == 2 ? "기관 비교 · 지금 기온" : "지역 비교 · 지금 기온");
                     int[] kn = {R.id.kn0, R.id.kn1, R.id.kn2, R.id.kn3}, kv = {R.id.kv0, R.id.kv1, R.id.kv2, R.id.kv3};
                     int shown = 0;
                     for (int i = 0; i < cmp.length() && shown < 4; i++) {
@@ -265,7 +270,7 @@ final class WidgetUpdater {
                         shown++;
                     }
                     for (int i = shown; i < 4; i++) { rv.setTextViewText(kn[i], ""); rv.setTextViewText(kv[i], ""); }
-                    rv.setTextViewText(R.id.kfoot, "지역 " + cmp.length() + "곳 비교");
+                    rv.setTextViewText(R.id.kfoot, mode == 2 ? "기상청 · 노르웨이 MET" : "지역 " + cmp.length() + "곳 비교");
                 } else {
                     rv = new RemoteViews(c.getPackageName(), h >= 220 ? R.layout.c_4x4 : R.layout.c_4x2);
                     rv.setImageViewResource(R.id.ic, icon(wc, nt));
@@ -275,8 +280,10 @@ final class WidgetUpdater {
                             ci = {R.id.ci0, R.id.ci1, R.id.ci2, R.id.ci3, R.id.ci4}, cc = {R.id.cc0, R.id.cc1, R.id.cc2, R.id.cc3, R.id.cc4},
                             cx = {R.id.cx0, R.id.cx1, R.id.cx2, R.id.cx3, R.id.cx4}, cm = {R.id.cm0, R.id.cm1, R.id.cm2, R.id.cm3, R.id.cm4},
                             cr = {R.id.cr0, R.id.cr1, R.id.cr2, R.id.cr3, R.id.cr4};
-                    for (int i = 0; i < 5; i++) {
-                        JSONObject x = i < cmp.length() ? cmp.getJSONObject(i) : new JSONObject();
+                    int[] cw = {R.id.cw0, R.id.cw1, R.id.cw2, R.id.cw3, R.id.cw4};
+                    for (int i = 0; i < 5; i++) rv.setViewVisibility(cw[i], i < cmp.length() ? View.VISIBLE : View.GONE);
+                    for (int i = 0; i < Math.min(5, cmp.length()); i++) {
+                        JSONObject x = cmp.getJSONObject(i);
                         rv.setTextColor(cd[i], x.optInt("color", 0xFFF0C66D));
                         rv.setTextViewText(cn[i], x.optString("n"));
                         if (x.has("tp")) {
