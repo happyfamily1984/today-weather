@@ -233,7 +233,7 @@ final class WidgetUpdater {
             m.updateAppWidget(id, rv);
             return;
         }
-        if (snapS != null && !snapS.contains("\"v\":3")) { prefs(c).edit().remove("snap").putLong("snapAt", 0).apply(); snapS = null; }
+        if (snapS != null && !snapS.contains("\"v\":4")) { prefs(c).edit().remove("snap").putLong("snapAt", 0).apply(); snapS = null; }
         if (snapS == null) {
             rv = new RemoteViews(c.getPackageName(), R.layout.w_loading);
             rv.setTextViewText(R.id.msg, prefs(c).getLong("failAt", 0) > 0 ? "날씨를 불러오지 못했어요\n눌러서 앱 열기" : "날씨를 불러오는 중…");
@@ -270,7 +270,7 @@ final class WidgetUpdater {
                         shown++;
                     }
                     for (int i = shown; i < 4; i++) { rv.setTextViewText(kn[i], ""); rv.setTextViewText(kv[i], ""); }
-                    rv.setTextViewText(R.id.kfoot, mode == 2 ? "기상청 · 노르웨이 MET" : "지역 " + cmp.length() + "곳 비교");
+                    rv.setTextViewText(R.id.kfoot, mode == 2 ? (cmp.length() > 2 ? "기상청 · 노르웨이 · 미국" : "기상청 · 노르웨이 MET") : "지역 " + cmp.length() + "곳 비교");
                 } else {
                     rv = new RemoteViews(c.getPackageName(), h >= 220 ? R.layout.c_4x4 : R.layout.c_4x2);
                     rv.setImageViewResource(R.id.ic, icon(wc, nt));

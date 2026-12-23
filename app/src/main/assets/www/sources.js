@@ -229,11 +229,12 @@
     if (/thunder/.test(s)) return 95;
     return MET_SYM[s] ?? 3;
   }
-  const MET_UA = 'TodayWeatherKR/2.1 github.com/happyfamily1984/today-weather';
+  // 노르웨이 MET·미국 GFS 는 우리 서버(Cloudflare 워커)를 거친다. 워커가 MET 이용 조건(User-Agent·Expires·If-Modified-Since)을 지킨다.
+  const API = 'https://today-weather.k-rebirth7-03a.workers.dev';
   async function metFetch(loc) {
-    const url = `https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${loc.lat.toFixed(4)}&lon=${loc.lon.toFixed(4)}`;
+    const url = `${API}/v1/met?lat=${loc.lat.toFixed(4)}&lon=${loc.lon.toFixed(4)}`;
     let j;
-    try { j = await getJson(url, { 'User-Agent': MET_UA }, 2); } catch (e) { throw new Error('노르웨이 기상청 서버 응답이 없어요'); }
+    try { j = await getJson(url, {}, 2); } catch (e) { throw new Error('노르웨이 기상청 자료를 받지 못했어요'); }
     const ts = j.properties.timeseries;
     const hours = [], byDay = {};
     for (const e of ts) {
@@ -265,13 +266,52 @@
     return { cur, hours, days, updated: Date.parse(j.properties.meta.updated_at) };
   }
 
-  // 비교하는 기관. 원본 API로 한국 지점 예보를 받을 수 있는 기관만 넣는다.
-  // (미국 NWS api.weather.gov 는 미국 영토만, 일본 JMA 는 일본 지역만 제공, ECMWF 공개자료는 전 지구 GRIB 파일만 있어 앱에서 지점 조회 불가)
+  // ---------- 미국 NOAA GFS (공공 도메인) ----------
+  // 워커가 6시간마다 NOMADS 에서 한국 영역만 잘라 만든 3시간 간격 자료. 없거나 오래되면 503 → 이 기관 행을 숨긴다(가짜 값 금지).
+  class Unavailable extends Error { }
+  function gfsCode(h) {
+    if (h.p != null && h.p >= 0.3) return h.s ? 73 : (h.p >= 3 ? 63 : 61);
+    if (h.c == null) return null;
+    return h.c < 25 ? 0 : h.c < 65 ? 2 : 3;
+  }
+  async function gfsFetch(loc) {
+    let body;
+    try { body = await U.httpGet(`${API}/v1/gfs?lat=${loc.lat.toFixed(4)}&lon=${loc.lon.toFixed(4)}`); }
+    catch (e) { throw new Unavailable('미국 GFS 자료 준비 중'); }
+    const j = JSON.parse(body);
+    if (!j.hours || !j.hours.length) throw new Unavailable(j.error || '미국 GFS 자료 없음');
+    const hours = j.hours.map(h => { const t = kst(Date.parse(h.time)); return { k: hourKey(t), ms: Date.parse(h.time), tp: h.t, wc: gfsCode(h), pop: null, pr: h.p, cc: h.c }; });
+    const today = dayKey(kst());
+    const byDay = {};
+    for (const h of hours) (byDay[h.k.slice(0, 8)] = byDay[h.k.slice(0, 8)] || []).push(h);
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(today, i), hs = byDay[d];
+      if (!hs || hs.length < 3) continue;
+      const tps = hs.map(h => h.tp);
+      const pr = hs.reduce((a, h) => a + (h.pr || 0), 0);
+      const daytime = hs.filter(h => +h.k.slice(8) >= 6 && +h.k.slice(8) <= 21);
+      const wet = daytime.filter(h => h.wc != null && h.wc >= 51);
+      days.push({ d, wc: wet.length ? mode(wet.map(h => h.wc)) : mode((daytime.length ? daytime : hs).map(h => h.wc).filter(x => x != null)), mx: Math.max(...tps), mn: Math.min(...tps), pop: null, pr: round1(pr), partial: hs.length < 8 });
+    }
+    // 현재: 앞뒤 스텝 사이 직선 보간(기온), 날씨는 가까운 스텝
+    const now = Date.now();
+    let a = hours[0], b = hours[0];
+    for (let i = 0; i < hours.length - 1; i++) if (hours[i].ms <= now && hours[i + 1].ms > now) { a = hours[i]; b = hours[i + 1]; break; }
+    const w = b.ms > a.ms ? (now - a.ms) / (b.ms - a.ms) : 0;
+    const near = w < 0.5 ? a : b;
+    const cur = { tp: a.tp + (b.tp - a.tp) * w, wc: near.wc, pop: null, pr: b.pr };
+    // 3시간 간격 자료를 시간별 화면에서도 쓸 수 있게 3시간 단위 키만 둔다
+    return { cur, hours: hours.filter(h => h.ms >= now - 3 * 3600e3), days, updated: Date.parse(j.runTime), run: j.run, step: 3 };
+  }
+
+  // 비교하는 기관(원본 자료 기준). 노르웨이 MET 은 한국에서 ECMWF 기반이라 유럽을 따로 세지 않는다.
   const AGENCIES = [
-    { k: 'kma', n: '기상청', country: '대한민국', model: '기상청 단기·중기예보', color: '#f0c66d', credit: '기상청 · 공공데이터포털 (공공누리 제1유형)' },
-    { k: 'metno', n: '노르웨이 MET', country: '노르웨이', model: 'ECMWF 고해상도 모델 기반', color: '#ff8fa3', credit: 'Data from MET Norway (api.met.no) · CC BY 4.0' }
+    { k: 'kma', n: '한국 기상청', short: '기상청', en: 'KMA', color: '#4da3ff', model: '기상청 단기·중기예보', credit: '한국 기상청 · 공공데이터포털 (공공누리 제1유형)' },
+    { k: 'metno', n: '노르웨이 MET', short: '노르웨이', en: '유럽 ECMWF 기반', color: '#ff6b6b', model: 'MET Norway Locationforecast · 한국 지역은 ECMWF 고해상도 모델 기반', credit: 'Data from MET Norway (api.met.no) · CC BY 4.0' },
+    { k: 'gfs', n: '미국 NOAA', short: '미국', en: 'GFS', color: '#b18cff', model: 'NOAA NCEP GFS 0.25° 전 지구 모델', credit: 'NOAA NCEP GFS · 공공 도메인' }
   ];
-  function fetchAgency(k, loc) { return k === 'kma' ? kmaFetch(loc) : metFetch(loc); }
+  function fetchAgency(k, loc) { return k === 'kma' ? kmaFetch(loc) : k === 'gfs' ? gfsFetch(loc) : metFetch(loc); }
 
   function mode(arr) {
     const c = {}; let best = arr[0], bc = 0;
@@ -365,5 +405,5 @@
     }));
   }
 
-  window.Sources = { fetchKma: kmaFetch, fetchAgency, AGENCIES, yesterdayTemp, airFetch, sunTimes, toGrid, quickTemps };
+  window.Sources = { fetchKma: kmaFetch, fetchAgency, AGENCIES, Unavailable, yesterdayTemp, airFetch, sunTimes, toGrid, quickTemps };
 })();

@@ -318,10 +318,45 @@ final class WidgetData {
         }
     }
 
+    static final String API = "https://today-weather.k-rebirth7-03a.workers.dev";
+
+    /** 미국 NOAA GFS: 워커 배치가 만든 3시간 간격 자료. 없으면 예외 → 위젯에서 미국 행 숨김 */
+    static Fc gfsFetch(double lat, double lon) throws Exception {
+        JSONObject j = Http.obj(String.format(Locale.US, API + "/v1/gfs?lat=%.4f&lon=%.4f", lat, lon), null, 1);
+        JSONArray hs = j.optJSONArray("hours");
+        if (hs == null || hs.length() == 0) throw new Exception("gfs unavailable");
+        SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US); iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+        Fc fc = new Fc();
+        long now = System.currentTimeMillis();
+        String today = dayKey(now);
+        double mx = -99, mn = 99, pr = 0; int n = 0;
+        JSONObject a = null, b = null; long ta = 0, tb = 0;
+        for (int i = 0; i < hs.length(); i++) {
+            JSONObject h = hs.getJSONObject(i);
+            long t = iso.parse(h.getString("time")).getTime();
+            Hour x = new Hour(); x.k = hourKey(t); x.tp = h.getDouble("t"); x.pr = h.isNull("p") ? null : h.getDouble("p");
+            Integer cc = h.isNull("c") ? null : h.getInt("c");
+            x.wc = x.pr != null && x.pr >= 0.3 ? (h.optInt("s") == 1 ? 73 : (x.pr >= 3 ? 63 : 61)) : cc == null ? null : (cc < 25 ? 0 : cc < 65 ? 2 : 3);
+            fc.hours.add(x);
+            if (x.k.startsWith(today)) { mx = Math.max(mx, x.tp); mn = Math.min(mn, x.tp); if (x.pr != null) pr += x.pr; n++; }
+            if (t <= now) { a = h; ta = t; } else if (b == null) { b = h; tb = t; }
+        }
+        if (a == null) a = hs.getJSONObject(0);
+        if (b == null) { b = a; tb = ta; }
+        double w = tb > ta ? (double) (now - ta) / (tb - ta) : 0;
+        Hour cur = new Hour();
+        cur.tp = a.getDouble("t") + (b.getDouble("t") - a.getDouble("t")) * w;
+        Hour near = null; String nk = hourKey(w < 0.5 ? ta : tb);
+        for (Hour x : fc.hours) if (x.k.equals(nk)) near = x;
+        cur.wc = near != null ? near.wc : 3;
+        fc.cur = cur;
+        if (n >= 2) { Day d = new Day(); d.d = today; d.mx = mx; d.mn = mn; d.pr = Math.round(pr * 10) / 10.0; fc.days.add(d); }
+        return fc;
+    }
+
     static Fc metFetch(double lat, double lon) throws Exception {
-        Map<String, String> hd = new HashMap<>();
-        hd.put("User-Agent", "TodayWeatherKR/2.1 github.com/happyfamily1984/today-weather");
-        JSONObject j = Http.obj(String.format(Locale.US, "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=%.4f&lon=%.4f", lat, lon), hd, 2);
+        // 우리 서버(워커)가 MET 이용 조건(User-Agent·Expires·If-Modified-Since)을 지켜 받아 준다
+        JSONObject j = Http.obj(String.format(Locale.US, API + "/v1/met?lat=%.4f&lon=%.4f", lat, lon), null, 2);
         JSONArray ts = j.getJSONObject("properties").getJSONArray("timeseries");
         SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US); iso.setTimeZone(TimeZone.getTimeZone("UTC"));
         Fc fc = new Fc();
@@ -375,9 +410,10 @@ final class WidgetData {
             final int idx = i; final JSONObject r = regions.getJSONObject(i);
             ts.add(new Thread(() -> { try { res[idx] = kmaFetch(r.getDouble("lat"), r.getDouble("lon"), idx == 0); } catch (Exception ignored) {} }));
         }
-        final Fc[] met = new Fc[1];
+        final Fc[] met = new Fc[2];
         final JSONObject r0 = regions.getJSONObject(0);
         ts.add(new Thread(() -> { try { met[0] = metFetch(r0.getDouble("lat"), r0.getDouble("lon")); } catch (Exception ignored) {} }));
+        ts.add(new Thread(() -> { try { met[1] = gfsFetch(r0.getDouble("lat"), r0.getDouble("lon")); } catch (Exception ignored) {} }));
         for (Thread t : ts) t.start();
         for (Thread t : ts) t.join(60000);
         Fc main = res[0];
@@ -385,7 +421,7 @@ final class WidgetData {
         long now = System.currentTimeMillis();
         String today = dayKey(now), nk = hourKey(now);
         JSONObject o = new JSONObject();
-        o.put("v", 3); o.put("at", now); o.put("src", "기상청"); o.put("kmaOk", true);
+        o.put("v", 4); o.put("at", now); o.put("src", "기상청"); o.put("kmaOk", true);
         Hour c = main.cur;
         JSONObject cur = new JSONObject();
         cur.put("tp", c.tp); cur.put("wc", c.wc == null ? 3 : c.wc); if (c.fl != null) cur.put("fl", c.fl); if (c.rh != null) cur.put("rh", c.rh);
@@ -427,12 +463,13 @@ final class WidgetData {
             cmp.put(x);
         }
         o.put("cmp", cmp);
-        // 기관 비교: 기준 지역을 기상청·노르웨이 MET 예보로
+        // 기관 비교: 기준 지역을 기상청·노르웨이 MET(유럽 ECMWF 기반)·미국 NOAA GFS 로. GFS 자료가 없으면 그 행은 넣지 않음
         JSONArray ag = new JSONArray();
-        Fc[] af = {main, met[0]};
-        String[] an = {"기상청", "노르웨이 MET"};
-        int[] ac = {0xFFF0C66D, 0xFFFF8FA3};
-        for (int i = 0; i < 2; i++) {
+        Fc[] af = {main, met[0], met[1]};
+        String[] an = {"한국 기상청", "노르웨이 MET", "미국 NOAA"};
+        int[] ac = {0xFF4DA3FF, 0xFFFF6B6B, 0xFFB18CFF};
+        for (int i = 0; i < 3; i++) {
+            if (i == 2 && (af[2] == null || af[2].cur == null)) continue;
             JSONObject x = new JSONObject(); x.put("n", an[i]); x.put("color", ac[i]);
             Fc f = af[i];
             if (f != null && f.cur != null) {

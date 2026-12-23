@@ -12,3 +12,5 @@
 
 스크립트 안의 경로는 당시 작업 폴더 기준이라 실행 전에 경로를 맞춘다.
 기상청 인증키는 저장소에 두지 않는다(루트 keys.properties, git 제외).
+
+날씨 서버(Cloudflare 워커) 코드·배포는 `worker/README.md` 참고.

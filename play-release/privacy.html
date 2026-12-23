@@ -16,7 +16,7 @@ th,td{border-bottom:1px solid #E3EAF2;padding:10px;text-align:left;vertical-alig
 <body>
 <main>
 <h1>오늘날씨 비교 개인정보처리방침</h1>
-<p class="muted">시행일: 2026년 12월 23일 (버전 2.1.0)</p>
+<p class="muted">시행일: 2026년 12월 23일 (버전 2.2.0)</p>
 
 <p>오늘날씨 비교(이하 "앱")는 이용자의 개인정보를 소중히 여기며, 「개인정보 보호법」 및 「위치정보의 보호 및 이용 등에 관한 법률」 등 관련 법령을 지킵니다. 이 방침은 앱이 어떤 정보를 어떻게 처리하는지 설명합니다.</p>
 
@@ -34,7 +34,8 @@ th,td{border-bottom:1px solid #E3EAF2;padding:10px;text-align:left;vertical-alig
 <table>
 <tr><th>제공처</th><th>전송 정보</th><th>목적</th></tr>
 <tr><td>기상청 (공공데이터포털, apis.data.go.kr)</td><td>기상청 격자 좌표, 지역 코드</td><td>단기·중기예보, 실황 조회</td></tr>
-<tr><td>노르웨이 기상청 MET Norway (api.met.no)</td><td>위도·경도(소수점 4자리)</td><td>기관별 예보 비교</td></tr>
+<tr><td>앱 날씨 서버 (Cloudflare Workers, today-weather.k-rebirth7-03a.workers.dev)</td><td>위도·경도(소수점 4자리)</td><td>노르웨이 기상청(MET Norway)·미국 해양대기청(NOAA GFS) 예보 조회. 서버는 좌표를 저장하지 않고, 노르웨이 기상청에 좌표를 전달해 예보를 받아옵니다.</td></tr>
+<tr><td>노르웨이 기상청 MET Norway (api.met.no, 앱 서버를 거쳐 전달)</td><td>위도·경도(소수점 4자리)</td><td>기관별 예보 비교</td></tr>
 <tr><td>한국환경공단 에어코리아 (공공데이터포털)</td><td>가까운 측정소 이름</td><td>미세먼지 조회 (PRO)</td></tr>
 <tr><td>기기의 지오코더(Android 위치 서비스)</td><td>위도·경도, 검색어</td><td>주소 이름 표시, 지역 검색</td></tr>
 <tr><td>Google AdMob (무료 버전)</td><td>광고 ID, 기기·앱 정보, IP 주소 기반 대략적 위치 등</td><td>배너 광고 제공, 광고 성과 측정, 부정 클릭 방지</td></tr>
