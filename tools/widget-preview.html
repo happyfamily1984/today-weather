@@ -1,0 +1,40 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<style>
+@font-face{font-family:P;src:url("file:///home/user/today-weather/app/src/main/assets/www/fonts/PretendardVariable.woff2")}
+*{box-sizing:border-box}body{margin:0;background:transparent;font-family:P,system-ui,sans-serif}
+/* 실제 위젯(res/layout w_4x2, c_4x2)과 같은 배치·색: 딥 네이비 그라데이션 + 글래스 패널 + 골드 */
+.w{width:362px;height:174px;border-radius:24px;padding:10px;color:#fff;position:relative;overflow:hidden;
+ background:linear-gradient(150deg,#1C4A8F,#0D2147);box-shadow:inset 0 0 0 1px rgba(255,255,255,.2);display:flex;flex-direction:column;margin:8px}
+.top{display:flex;align-items:center;gap:6px;padding:0 4px}
+.top img{width:40px;height:40px}.tp{font-size:30px;font-weight:800;letter-spacing:-1px}
+.mid{flex:1;min-width:0;margin-left:6px}.loc{font-size:14.5px;font-weight:800;display:flex;gap:5px;align-items:center;white-space:nowrap}
+.sum{font-size:13px;color:#fff;opacity:.92;margin-top:3px;white-space:nowrap}.upd{font-size:11px;color:#BCD4F7;align-self:flex-start}
+.panel{flex:1;margin-top:8px;border-radius:18px;background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.13);padding:6px}
+.hrs{display:flex;height:100%}.h{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;color:#9DB2D4}
+.h+.h{border-left:1px solid rgba(255,255,255,.12)}.h img{width:28px;height:28px}.h b{font-size:16px;color:#F2F6FF}.h i{font-style:normal;font-size:12px;font-weight:700;color:#6FB8FF;min-height:14px}
+.h.md span{color:#F0C66D;font-weight:800}
+.rows{display:flex;flex-direction:column;height:100%;padding:0 6px}
+.hd,.r{display:grid;grid-template-columns:14px 1fr 24px 40px 38px 34px 46px;align-items:center;gap:0 2px}
+.hd{font-size:10px;color:#7E93B8;text-align:right;padding-top:2px}.r{flex:1;font-size:13.5px;font-weight:800;color:#F2F6FF;text-align:right}
+.r .d{font-size:12px;text-align:left}.r .n{text-align:left;padding-left:6px}.r img{width:20px;height:20px;justify-self:center}.r .lo{color:#9DB2D4}.r .p{color:#6FB8FF}
+</style></head><body>
+<div id="wx" class="w"><div class="top"><img src="file:///home/user/today-weather/app/src/main/res/drawable-nodpi/wx_partly.png"><span class="tp">4°</span>
+<div class="mid"><div class="loc"><svg width="13" height="13" viewBox="0 0 24 24" fill="#fff"><path d="M21.5 2.5 2.8 10.3c-.9.4-.8 1.6.1 1.9l7.1 2 2 7.1c.3.9 1.5 1 1.9.1z"/></svg>서울 강남구 역삼동</div><div class="sum">구름많음 · 7° / 0° · 20%</div></div><span class="upd">7:42 기상청 기준</span></div>
+<div class="panel"><div class="hrs">
+<div class="h"><span>지금</span><img src="file:///home/user/today-weather/app/src/main/res/drawable-nodpi/wx_partly.png"><b>4°</b><i>20%</i></div>
+<div class="h"><span>9시</span><img src="file:///home/user/today-weather/app/src/main/res/drawable-nodpi/wx_partly.png"><b>5°</b><i>20%</i></div>
+<div class="h"><span>10시</span><img src="file:///home/user/today-weather/app/src/main/res/drawable-nodpi/wx_clear.png"><b>6°</b><i></i></div>
+<div class="h"><span>11시</span><img src="file:///home/user/today-weather/app/src/main/res/drawable-nodpi/wx_clear.png"><b>7°</b><i></i></div>
+<div class="h"><span>12시</span><img src="file:///home/user/today-weather/app/src/main/res/drawable-nodpi/wx_cloud.png"><b>7°</b><i>30%</i></div>
+<div class="h"><span>13시</span><img src="file:///home/user/today-weather/app/src/main/res/drawable-nodpi/wx_rain.png"><b>6°</b><i>60%</i></div>
+</div></div></div>
+<div id="cmp" class="w"><div class="top"><img src="file:///home/user/today-weather/app/src/main/res/drawable-nodpi/wx_partly.png"><span class="tp">4°</span>
+<div class="mid"><div class="loc"><svg width="13" height="13" viewBox="0 0 24 24" fill="#fff"><path d="M21.5 2.5 2.8 10.3c-.9.4-.8 1.6.1 1.9l7.1 2 2 7.1c.3.9 1.5 1 1.9.1z"/></svg>서울 강남구 역삼동</div><div class="sum">구름많음 · 7° / 0°</div></div></div>
+<div class="panel" style="padding:2px 6px"><div class="rows">
+<div class="hd"><span></span><span></span><span></span><span>현재</span><span>최고</span><span>최저</span><span>강수</span></div>
+<div class="r"><span class="d" style="color:#F0C66D">●</span><span class="n">강남구</span><img src="file:///home/user/today-weather/app/src/main/res/drawable-nodpi/wx_partly.png"><span>4°</span><span>7°</span><span class="lo">0°</span><span class="p">20%</span></div>
+<div class="r"><span class="d" style="color:#5DB9FF">●</span><span class="n">해운대구</span><img src="file:///home/user/today-weather/app/src/main/res/drawable-nodpi/wx_clear.png"><span>9°</span><span>11°</span><span class="lo">3°</span><span class="p">10%</span></div>
+<div class="r"><span class="d" style="color:#FF9D5C">●</span><span class="n">강릉시</span><img src="file:///home/user/today-weather/app/src/main/res/drawable-nodpi/wx_snow.png"><span>-1°</span><span>2°</span><span class="lo">-4°</span><span class="p">60%</span></div>
+<div class="r"><span class="d" style="color:#6FD3FF">●</span><span class="n">제주시</span><img src="file:///home/user/today-weather/app/src/main/res/drawable-nodpi/wx_clear.png"><span>11°</span><span>13°</span><span class="lo">7°</span><span class="p">0%</span></div>
+</div></div></div>
+</body></html>

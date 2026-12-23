@@ -323,7 +323,7 @@ final class WidgetData {
         long now = System.currentTimeMillis();
         String today = dayKey(now), nk = hourKey(now);
         JSONObject o = new JSONObject();
-        o.put("at", now); o.put("src", "기상청"); o.put("kmaOk", true);
+        o.put("v", 2); o.put("at", now); o.put("src", "기상청"); o.put("kmaOk", true);
         Hour c = main.cur;
         JSONObject cur = new JSONObject();
         cur.put("tp", c.tp); cur.put("wc", c.wc == null ? 3 : c.wc); if (c.fl != null) cur.put("fl", c.fl); if (c.rh != null) cur.put("rh", c.rh);

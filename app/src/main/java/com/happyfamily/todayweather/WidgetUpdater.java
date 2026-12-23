@@ -229,6 +229,7 @@ final class WidgetUpdater {
             m.updateAppWidget(id, rv);
             return;
         }
+        if (snapS != null && !snapS.contains("\"v\":2")) { prefs(c).edit().remove("snap").putLong("snapAt", 0).apply(); snapS = null; }
         if (snapS == null) {
             rv = new RemoteViews(c.getPackageName(), R.layout.w_loading);
             rv.setTextViewText(R.id.msg, prefs(c).getLong("failAt", 0) > 0 ? "날씨를 불러오지 못했어요\n눌러서 앱 열기" : "날씨를 불러오는 중…");
@@ -320,7 +321,9 @@ final class WidgetUpdater {
                 rv.setImageViewResource(R.id.locIcon, locIc);
                 rv.setTextViewText(R.id.sum, text(wc) + " · " + hilo + (pop.isEmpty() ? "" : " · ☂ " + pop));
             } else {
-                boolean big = h >= 260;
+                // 큰 배치: 위 64 + 시간별 약 100 + 아래 줄 32 + 여백 44 = 240dp, 주간 한 줄 30dp
+                int dayRows = Math.max(0, Math.min(5, (h - 240) / 30));
+                boolean big = dayRows >= 2;
                 rv = new RemoteViews(c.getPackageName(), big ? R.layout.w_4x4 : R.layout.w_4x2);
                 rv.setImageViewResource(R.id.ic, icon(wc, nt));
                 rv.setTextViewText(R.id.tp, tp);
@@ -350,7 +353,9 @@ final class WidgetUpdater {
                             dp = {R.id.dp0, R.id.dp1, R.id.dp2, R.id.dp3, R.id.dp4}, dn = {R.id.dn0, R.id.dn1, R.id.dn2, R.id.dn3, R.id.dn4},
                             db = {R.id.db0, R.id.db1, R.id.db2, R.id.db3, R.id.db4}, dx = {R.id.dx0, R.id.dx1, R.id.dx2, R.id.dx3, R.id.dx4};
                     double lo = 99, hi2 = -99;
-                    int n = Math.min(5, ds.length());
+                    int n = Math.min(dayRows, ds.length());
+                    int[] dr = {R.id.dr0, R.id.dr1, R.id.dr2, R.id.dr3, R.id.dr4};
+                    for (int i = 0; i < 5; i++) rv.setViewVisibility(dr[i], i < n ? View.VISIBLE : View.GONE);
                     for (int i = 0; i < n; i++) { lo = Math.min(lo, ds.getJSONObject(i).getDouble("mn")); hi2 = Math.max(hi2, ds.getJSONObject(i).getDouble("mx")); }
                     String DOW = "일월화수목금토";
                     for (int i = 0; i < 5; i++) {
