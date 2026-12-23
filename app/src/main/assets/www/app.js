@@ -459,6 +459,7 @@
   }
   function renderOverlay() {
     const o = $('#overlay');
+    if (N && N.setOverlayOpen) { try { N.setOverlayOpen(!!st.overlay); } catch (e) { } }
     if (!st.overlay) { o.hidden = true; o.innerHTML = ''; return; }
     o.hidden = false;
     if (st.overlay.kind === 'dialog') {
@@ -580,7 +581,15 @@
 
   window.App = {
     nativeCb: U.nativeCb, onBack,
-    setInsets(t, b) { document.documentElement.style.setProperty('--inset-top', t + 'px'); document.documentElement.style.setProperty('--inset-bottom', b + 'px'); },
+    setInsets(t, b, ime) {
+      const r = document.documentElement.style;
+      r.setProperty('--inset-top', t + 'px'); r.setProperty('--inset-bottom', b + 'px');
+      // 키보드가 올라오면 시트를 키보드 위로 올리고, 입력칸이 보이게 스크롤
+      const k = ime > 0 ? ime : 0;
+      r.setProperty('--ime', k + 'px');
+      document.body.classList.toggle('kb', k > 0);
+      if (k > 0) setTimeout(() => { const a = document.activeElement; if (a && a.closest && a.closest('#overlay')) a.scrollIntoView({ block: 'nearest' }); }, 60);
+    },
     onPro: (v, why) => setPro(v, why),
     onPurchaseError: msg => toast(msg || '결제가 완료되지 않았어요'),
     setAd: v => { st.adVisible = !!v; render(); },

@@ -60,6 +60,8 @@ public class MainActivity extends Activity {
     private String pendingNotifId = null;
     private FrameLayout adBand;
     private AdView adView;
+    private boolean adLoaded = false, overlayOpen = false;
+    private int imeBottom = 0; // 키보드 높이(dp, 화면 맨 아래 기준)
     private Billing billing;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -101,12 +103,17 @@ public class MainActivity extends Activity {
                 android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 insetTop = Math.round(i.top / d);
                 insetBottom = Math.round(i.bottom / d);
+                imeBottom = Math.round(insets.getInsets(WindowInsets.Type.ime()).bottom / d);
             } else {
                 insetTop = Math.round(insets.getSystemWindowInsetTop() / d);
-                insetBottom = Math.round(insets.getSystemWindowInsetBottom() / d);
+                int stable = Math.round(insets.getStableInsetBottom() / d);
+                int all = Math.round(insets.getSystemWindowInsetBottom() / d);
+                insetBottom = stable;
+                imeBottom = all > stable + 40 ? all : 0;
             }
             pushInsets();
             placeAd();
+            refreshBand();
             return insets;
         });
         FrameLayout root = new FrameLayout(this);
@@ -144,11 +151,19 @@ public class MainActivity extends Activity {
         adBand.setLayoutParams(lp);
     }
 
+    /** 배너 띠는 무료 + 광고 로드됨 + 시트/대화상자 닫힘 + 키보드 내려감 일 때만 보임 */
+    private void refreshBand() {
+        if (adBand == null) return;
+        boolean show = adView != null && adLoaded && !overlayOpen && imeBottom == 0 && !Pro.is(this);
+        adBand.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
     /** 무료일 때만 320x50 배너. 못 불러오면 띠를 숨기고 웹에도 알림. PRO는 띠 자체가 없음 */
     private void updateAds() {
         main.post(() -> {
             if (Pro.is(this)) {
                 if (adView != null) { adBand.removeAllViews(); adView.destroy(); adView = null; }
+                adLoaded = false;
                 adBand.setVisibility(View.GONE);
                 js("window.App&&App.setAd(false)");
                 return;
@@ -161,11 +176,13 @@ public class MainActivity extends Activity {
             adView.setAdListener(new AdListener() {
                 @Override public void onAdLoaded() {
                     if (Pro.is(MainActivity.this)) return;
-                    adBand.setVisibility(View.VISIBLE);
+                    adLoaded = true;
+                    refreshBand();
                     js("window.App&&App.setAd(true)");
                 }
                 @Override public void onAdFailedToLoad(LoadAdError e) {
-                    adBand.setVisibility(View.GONE);
+                    adLoaded = false;
+                    refreshBand();
                     js("window.App&&App.setAd(false)");
                 }
             });
@@ -183,7 +200,7 @@ public class MainActivity extends Activity {
 
     private void pushInsets() {
         if (!pageReady) return;
-        js("window.App&&App.setInsets(" + insetTop + "," + insetBottom + ")");
+        js("window.App&&App.setInsets(" + insetTop + "," + insetBottom + "," + imeBottom + ")");
     }
 
     private void sendBack() { js("window.App?App.onBack():null"); }
@@ -412,6 +429,10 @@ public class MainActivity extends Activity {
         public void openUrl(String url) {
             main.post(() -> { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {} });
         }
+
+        /** 바텀시트·대화상자가 열려 있는 동안 배너를 숨긴다 */
+        @JavascriptInterface
+        public void setOverlayOpen(boolean open) { main.post(() -> { overlayOpen = open; refreshBand(); }); }
 
         @JavascriptInterface
         public boolean isPro() { return Pro.is(MainActivity.this); }
