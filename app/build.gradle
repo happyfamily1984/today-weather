@@ -22,8 +22,8 @@ android {
         applicationId 'com.happyfamily.todayweather'
         minSdk 24
         targetSdk 36
-        versionCode 7
-        versionName '2.2.1'
+        versionCode 8
+        versionName '2.2.2'
         buildConfigField 'String', 'KMA_KEY', '"' + kmaKey.replace('"', '') + '"'
         manifestPlaceholders = [admobAppId: admobAppId]
     }
@@ -56,4 +56,12 @@ android {
 dependencies {
     implementation 'com.android.billingclient:billing:8.0.0'
     implementation 'com.google.android.gms:play-services-ads:24.4.0'
+    // Play Console 오래된 SDK 경고: play-services-basement 가 끌어오는 fragment 1.1.0 을 최신 안정판으로 고정
+    implementation 'androidx.fragment:fragment:1.9.2'
+}
+
+configurations.all {
+    resolutionStrategy {
+        force 'androidx.fragment:fragment:1.9.2'
+    }
 }
